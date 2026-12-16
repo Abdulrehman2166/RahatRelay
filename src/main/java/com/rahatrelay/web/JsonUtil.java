@@ -1,0 +1,141 @@
+package com.rahatrelay.web;
+
+import java.util.*;
+
+/** Tiny JSON helper (no external libs). Supports the small shapes used by this app. */
+public final class JsonUtil {
+    private JsonUtil() {}
+
+    public static String esc(String s) {
+        if (s == null) return "";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '\\' -> sb.append("\\\\");
+                case '"' -> sb.append("\\\"");
+                case '\n' -> sb.append("\\n");
+                case '\r' -> sb.append("\\r");
+                case '\t' -> sb.append("\\t");
+                default -> {
+                    if (c < 32) sb.append(String.format("\\u%04x", (int) c));
+                    else sb.append(c);
+                }
+            }
+        }
+        return sb.toString();
+    }
+
+    public static String quote(String s) {
+        return "\"" + esc(s) + "\"";
+    }
+
+    public static String obj(Map<String, Object> map) {
+        StringBuilder sb = new StringBuilder("{");
+        boolean first = true;
+        for (Map.Entry<String, Object> e : map.entrySet()) {
+            if (!first) sb.append(',');
+            first = false;
+            sb.append(quote(e.getKey())).append(':').append(val(e.getValue()));
+        }
+        sb.append('}');
+        return sb.toString();
+    }
+
+    public static String arr(List<?> list) {
+        StringBuilder sb = new StringBuilder("[");
+        for (int i = 0; i < list.size(); i++) {
+            if (i > 0) sb.append(',');
+            sb.append(val(list.get(i)));
+        }
+        sb.append(']');
+        return sb.toString();
+    }
+
+    @SuppressWarnings("unchecked")
+    public static String val(Object v) {
+        if (v == null) return "null";
+        if (v instanceof String s) return quote(s);
+        if (v instanceof Number || v instanceof Boolean) return String.valueOf(v);
+        if (v instanceof Map<?, ?> m) return obj((Map<String, Object>) m);
+        if (v instanceof List<?> l) return arr(l);
+        return quote(String.valueOf(v));
+    }
+
+    /** Very small flat JSON object parser: {"a":"b","n":1,"t":true}. */
+    public static Map<String, Object> parseFlatObject(String json) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (json == null) return out;
+        String s = json.trim();
+        if (s.startsWith("{")) s = s.substring(1);
+        if (s.endsWith("}")) s = s.substring(0, s.length() - 1);
+        s = s.trim();
+        if (s.isEmpty()) return out;
+
+        List<String> parts = splitTopLevel(s);
+        for (String part : parts) {
+            int colon = findColon(part);
+            if (colon < 0) continue;
+            String key = unquote(part.substring(0, colon).trim());
+            String raw = part.substring(colon + 1).trim();
+            out.put(key, parseValue(raw));
+        }
+        return out;
+    }
+
+    private static List<String> splitTopLevel(String s) {
+        List<String> parts = new ArrayList<>();
+        StringBuilder cur = new StringBuilder();
+        boolean inStr = false;
+        int depth = 0;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '"' && (i == 0 || s.charAt(i - 1) != '\\')) inStr = !inStr;
+            if (!inStr) {
+                if (c == '{' || c == '[') depth++;
+                if (c == '}' || c == ']') depth--;
+                if (c == ',' && depth == 0) { parts.add(cur.toString()); cur.setLength(0); continue; }
+            }
+            cur.append(c);
+        }
+        if (cur.length() > 0) parts.add(cur.toString());
+        return parts;
+    }
+
+    private static int findColon(String s) {
+        boolean inStr = false;
+        int depth = 0;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '"' && (i == 0 || s.charAt(i - 1) != '\\')) inStr = !inStr;
+            if (!inStr) {
+                if (c == '{' || c == '[') depth++;
+                if (c == '}' || c == ']') depth--;
+                if (c == ':' && depth == 0) return i;
+            }
+        }
+        return -1;
+    }
+
+    private static Object parseValue(String raw) {
+        if (raw == null) return null;
+        if (raw.equals("null")) return null;
+        if (raw.equals("true")) return Boolean.TRUE;
+        if (raw.equals("false")) return Boolean.FALSE;
+        if (raw.startsWith("\"") && raw.endsWith("\"")) return unquote(raw);
+        try {
+            if (raw.contains(".")) return Double.parseDouble(raw);
+            return Long.parseLong(raw);
+        } catch (NumberFormatException e) {
+            return raw;
+        }
+    }
+
+    private static String unquote(String s) {
+        s = s.trim();
+        if (s.startsWith("\"") && s.endsWith("\"") && s.length() >= 2) {
+            s = s.substring(1, s.length() - 1);
+        }
+        return s.replace("\\\"", "\"").replace("\\n", "\n").replace("\\r", "\r").replace("\\t", "\t").replace("\\\\", "\\");
+    }
+}

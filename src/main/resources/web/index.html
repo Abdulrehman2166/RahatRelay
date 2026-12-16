@@ -1,0 +1,649 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RahatRelay — Tide Ledger</title>
+  <meta name="description" content="RahatRelay: offline-first flood rescue and relief coordination desk." />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body data-severity="CALM" data-skin="default">
+  <!-- Contour background canvas -->
+  <canvas id="contourCanvas" class="contour-bg" aria-hidden="true"></canvas>
+
+  <div class="app" id="app">
+    <!-- GAUGE RAIL (left) -->
+    <aside class="gauge-rail" aria-label="Severity gauge and navigation">
+      <div class="gauge-brand">
+        <div class="brand-seal">RR</div>
+        <div class="brand-name">Rahat<br><span>Relay</span></div>
+      </div>
+
+      <div class="gauge-block">
+        <div class="gauge-label">TIDE / SEVERITY</div>
+        <div class="gauge-track" id="gaugeTrack" aria-label="Flood severity gauge">
+          <div class="gauge-water" id="gaugeWater" style="height:28%">
+            <div class="gauge-wave"></div>
+          </div>
+          <div class="gauge-ticks">
+            <span></span><span></span><span></span><span></span><span></span><span></span>
+          </div>
+        </div>
+        <div class="gauge-readout">
+          <div class="gauge-depth" id="gaugeDepth">0.28</div>
+          <div class="gauge-state" id="gaugeState">CALM</div>
+        </div>
+      </div>
+
+      <nav class="gauge-nav" id="gaugeNav" aria-label="Main navigation">
+        <button class="gauge-mark active" data-page="home"><span class="mark-dot"></span><span class="mark-label">Chart</span></button>
+        <button class="gauge-mark" data-page="resident"><span class="mark-dot"></span><span class="mark-label">Resident</span></button>
+        <button class="gauge-mark" data-page="tracker"><span class="mark-dot"></span><span class="mark-label">Tracker</span></button>
+        <button class="gauge-mark" data-page="command"><span class="mark-dot"></span><span class="mark-label">Command</span></button>
+        <button class="gauge-mark" data-page="relief"><span class="mark-dot"></span><span class="mark-label">Relief</span></button>
+        <button class="gauge-mark" data-page="logbook"><span class="mark-dot"></span><span class="mark-label">Logbook</span></button>
+        <button class="gauge-mark" data-page="style"><span class="mark-dot"></span><span class="mark-label">Style Guide</span></button>
+        <button class="gauge-mark" data-page="guide"><span class="mark-dot"></span><span class="mark-label">How to Use</span></button>
+        <button class="gauge-mark" data-page="account"><span class="mark-dot"></span><span class="mark-label">Account</span></button>
+      </nav>
+
+      <div class="gauge-footer">
+        <button class="rail-btn" id="reduceMotionBtn" title="Toggle reduced motion" aria-pressed="false">Reduce motion</button>
+        <div class="rail-small" id="fontStatusMini">Fonts: checking…</div>
+      </div>
+    </aside>
+
+    <!-- MAIN -->
+    <div class="main-wrap">
+      <!-- DISPATCH STRIP -->
+      <header class="dispatch-strip">
+        <div class="strip-left">
+          <div class="strip-title">
+            <span class="strip-kicker">FLOOD RESPONSE / TIDE LEDGER</span>
+            <strong id="pageTitle">Survey Chart</strong>
+          </div>
+        </div>
+        <div class="strip-right">
+          <div class="sim-badge" id="simBadge" title="System mode">
+            <span class="sim-dot"></span><span id="simText">SIMULATION</span>
+          </div>
+          <div class="network-pill" id="networkPill">
+            <span class="net-dot" id="netDot"></span><span id="netText">Online</span>
+          </div>
+          <select id="severitySelect" class="strip-select" title="Severity theme">
+            <option value="CALM">CALM</option>
+            <option value="WATCH">WATCH</option>
+            <option value="WARNING">WARNING</option>
+            <option value="EMERGENCY">EMERGENCY</option>
+          </select>
+          <div class="user-pill" id="userPill" title="Not signed in">
+            <span class="user-dot" id="userDot"></span>
+            <span id="userPillText">Guest</span>
+          </div>
+          <button class="tide-btn ghost small" id="loginBtn" type="button">Sign in</button>
+        </div>
+      </header>
+
+      <!-- PAGE HOST -->
+      <main class="page-host" id="pageHost">
+
+        <!-- HOME / CHART -->
+        <section class="page active" id="page-home">
+          <div class="hero-grid">
+            <div class="hero-copy paper-card">
+              <p class="eyebrow">OFFLINE-FIRST DISASTER COORDINATION</p>
+              <h1 class="display">When the water rises,<br><span class="ink-water">coordination must hold.</span></h1>
+              <p class="lead">RahatRelay is a local flood-response desk. Residents can submit rescue requests even without internet, coordinators assign boats and teams safely, and every decision is logged. Built with Java + SQLite + hand-written ADTs and concurrency controls.</p>
+              <div class="hero-actions">
+                <button class="tide-btn primary" data-goto="resident">Submit Request Ticket</button>
+                <button class="tide-btn secondary" data-goto="command">Open Command Table</button>
+                <button class="tide-btn ghost" id="loadDemoBtn">Load Demo Scenario</button>
+              </div>
+              <div class="trust-row">
+                <span class="trust-chip"><span class="trust-indicator"></span>Offline queue + sync</span>
+                <span class="trust-chip"><span class="trust-indicator"></span>Lock-safe assignment</span>
+                <span class="trust-chip"><span class="trust-indicator"></span>Explainable priority</span>
+                <span class="trust-chip"><span class="trust-indicator"></span>Immutable audit log</span>
+              </div>
+            </div>
+
+            <div class="paper-card hero-panel">
+              <div class="panel-head">
+                <div>
+                  <p class="eyebrow">LIVE COMMAND SNAPSHOT</p>
+                  <h2 class="panel-title">Mission Readings</h2>
+                </div>
+                <div class="live-stamp"><span class="pulse-dot"></span>LIVE</div>
+              </div>
+              <div class="stats-grid">
+                <div class="stat-tile"><div class="stat-label">Pending</div><div class="stat-value" id="statPending">0</div><div class="stat-note">awaiting dispatch</div></div>
+                <div class="stat-tile"><div class="stat-label">Assigned</div><div class="stat-value" id="statAssigned">0</div><div class="stat-note">teams moving</div></div>
+                <div class="stat-tile"><div class="stat-label">Resources Free</div><div class="stat-value" id="statResources">0</div><div class="stat-note">boats/teams</div></div>
+                <div class="stat-tile"><div class="stat-label">Food Boxes</div><div class="stat-value" id="statFood">0</div><div class="stat-note">remaining</div></div>
+              </div>
+              <div class="wave-divider" aria-hidden="true"><svg viewBox="0 0 600 20" preserveAspectRatio="none"><path d="M0,10 C40,0 80,20 120,10 C160,0 200,20 240,10 C280,0 320,20 360,10 C400,0 440,20 480,10 C520,0 560,20 600,10" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></div>
+              <div class="activity-block">
+                <div class="panel-head compact">
+                  <h3 class="subhead">Recent Activity</h3>
+                  <span class="muted small" id="lastUpdated">—</span>
+                </div>
+                <ul class="activity-list" id="activityFeed"></ul>
+              </div>
+            </div>
+          </div>
+
+          <section class="capability-section" aria-labelledby="capabilityTitle">
+            <div class="section-intro">
+              <div>
+                <p class="eyebrow">ONE DESK / COMPLETE RESPONSE LOOP</p>
+                <h2 class="section-title" id="capabilityTitle">Every signal has a next step.</h2>
+                <p class="muted">Move from the first report to a logged outcome without losing the human context behind the request.</p>
+              </div>
+              <span class="section-index">FIELD SYSTEM / 01—06</span>
+            </div>
+            <div class="capability-grid">
+              <button class="capability-card" type="button" data-goto="resident">
+                <span class="capability-top"><span class="capability-icon">01</span><span class="capability-arrow" aria-hidden="true">↗</span></span>
+                <span class="capability-title">Receive a request</span>
+                <span class="capability-copy">Capture location, household needs and vulnerability signals. Issue a traceable ticket.</span>
+                <span class="capability-link">OPEN RESIDENT PORTAL</span>
+              </button>
+              <button class="capability-card" type="button" data-goto="tracker">
+                <span class="capability-top"><span class="capability-icon">02</span><span class="capability-arrow" aria-hidden="true">↗</span></span>
+                <span class="capability-title">Keep people informed</span>
+                <span class="capability-copy">Follow the latest ticket through its waybill and see what stage it has reached.</span>
+                <span class="capability-link">VIEW TICKET TRACKER</span>
+              </button>
+              <button class="capability-card" type="button" data-goto="command">
+                <span class="capability-top"><span class="capability-icon">03</span><span class="capability-arrow" aria-hidden="true">↗</span></span>
+                <span class="capability-title">Dispatch with evidence</span>
+                <span class="capability-copy">Review priority signals, filter the queue and assign available field resources.</span>
+                <span class="capability-link">OPEN COMMAND DESK</span>
+              </button>
+              <button class="capability-card" type="button" data-goto="relief">
+                <span class="capability-top"><span class="capability-icon">04</span><span class="capability-arrow" aria-hidden="true">↗</span></span>
+                <span class="capability-title">Coordinate supplies</span>
+                <span class="capability-copy">See food stock and record claims against the remaining donation balance.</span>
+                <span class="capability-link">OPEN RELIEF BOARD</span>
+              </button>
+              <button class="capability-card" type="button" data-goto="logbook">
+                <span class="capability-top"><span class="capability-icon">05</span><span class="capability-arrow" aria-hidden="true">↗</span></span>
+                <span class="capability-title">Make actions visible</span>
+                <span class="capability-copy">Review the operational audit trail for requests, assignments and supply claims.</span>
+                <span class="capability-link">VIEW THE LOGBOOK</span>
+              </button>
+              <button class="capability-card capability-card-accent" type="button" data-goto="guide">
+                <span class="capability-top"><span class="capability-icon">06</span><span class="capability-arrow" aria-hidden="true">↗</span></span>
+                <span class="capability-title">Explore the system</span>
+                <span class="capability-copy">Open the guided walkthrough for the workflow, demo sequence and project capabilities.</span>
+                <span class="capability-link">START THE WALKTHROUGH</span>
+              </button>
+            </div>
+          </section>
+
+          <div class="section-cards">
+            <article class="paper-card info-card">
+              <div class="card-mark alert">!</div>
+              <h3>Real-life problem</h3>
+              <p>During floods, phone networks fail and roads become unusable. Requests arrive by call, WhatsApp and word of mouth. Without one shared desk, teams are dispatched twice, vulnerable people are missed, and no one can explain who got help first.</p>
+            </article>
+            <article class="paper-card info-card">
+              <div class="card-mark water">✓</div>
+              <h3>What RahatRelay solves</h3>
+              <p>One local command desk: residents get a tracked ticket, coordinators see a transparent priority queue, boats/teams are reserved safely, food stock cannot be oversold, and every action is written to an immutable audit ledger.</p>
+            </article>
+            <article class="paper-card info-card">
+              <div class="card-mark accent">◉</div>
+              <h3>Who uses it</h3>
+              <p><strong>Residents</strong> submit tickets (even offline). <strong>Coordinators</strong> dispatch resources. <strong>Relief desks</strong> claim food boxes. <strong>Admins</strong> run the simulation, audit decisions, and demonstrate fairness to evaluators.</p>
+            </article>
+          </div>
+
+          <div class="landing-sections">
+            <article class="paper-card landing-block">
+              <div class="panel-head compact">
+                <div>
+                  <p class="eyebrow">HOW THE DESK WORKS</p>
+                  <h3 class="panel-title">From rising water to a logged rescue</h3>
+                </div>
+              </div>
+              <div class="flow-grid">
+                <div class="flow-step"><span class="flow-num">01</span><h4>Report</h4><p>Resident submits location, household size, needs, and vulnerability flags. A UUID ticket is created and a priority score is shown.</p></div>
+                <div class="flow-step"><span class="flow-num">02</span><h4>Prioritize</h4><p>Coordinator sees a single queue sorted by explainable rules: medical, children, elderly, household size, and wait time.</p></div>
+                <div class="flow-step"><span class="flow-num">03</span><h4>Dispatch</h4><p>Boat/team reservation uses a Java lock + atomic SQLite update. Two coordinators cannot take the same resource.</p></div>
+                <div class="flow-step"><span class="flow-num">04</span><h4>Track &amp; audit</h4><p>Resident tracks the waybill; every submission, assignment, claim, login, and sync is recorded in the logbook.</p></div>
+              </div>
+            </article>
+
+            <div class="two-col">
+              <article class="paper-card landing-block">
+                <div class="panel-head compact"><h3 class="panel-title">Offline-first reality</h3><span class="stamp offline small">FIELD MODE</span></div>
+                <p class="muted">When the internet drops, the browser saves request tickets in a local outbox. When the link returns, <strong>Sync Outbox</strong> submits them; UUID idempotency prevents duplicates.</p>
+                <div class="hero-actions"><button class="tide-btn secondary" data-goto="resident">Try Resident Portal</button><button class="tide-btn ghost" data-goto="command">See Sync Button</button></div>
+              </article>
+              <article class="paper-card landing-block">
+                <div class="panel-head compact"><h3 class="panel-title">Demo for sir / evaluator</h3><span class="stamp assigned small">3 MINUTES</span></div>
+                <ol class="demo-list">
+                  <li>Submit a resident ticket (or click <strong>Load Demo Scenario</strong>).</li>
+                  <li>Sign in as <code>coord/coord123</code>, then assign a boat in <strong>Command Table</strong>.</li>
+                  <li>Open <strong>Relief Board</strong> and claim food boxes.</li>
+                  <li>Open <strong>Logbook</strong> to show the immutable audit trail.</li>
+                </ol>
+              </article>
+            </div>
+          </div>
+        </section>
+        <!-- RESIDENT -->
+        <section class="page" id="page-resident">
+          <div class="page-head">
+            <div>
+              <p class="eyebrow">RESIDENT PORTAL / FIELD MODE</p>
+              <h2 class="display small">Request help. Get a ticket.</h2>
+              <p class="muted">Clear form, large controls, offline-safe. Your request gets a serial number and priority score.</p>
+            </div>
+            <div class="mode-chip">MODE: <strong>RESIDENT</strong></div>
+          </div>
+
+          <div class="two-col">
+            <div class="paper-card">
+              <div class="panel-head">
+                <h3 class="panel-title">New Rescue Ticket</h3>
+                <span class="muted small" id="draftStatus">Offline-safe</span>
+              </div>
+              <form id="requestForm" class="form-grid" novalidate>
+                <label class="field"><span>Location / Landmark <b class="req">*</b></span><input id="locationInput" required maxlength="80" placeholder="e.g., Street 4, near Govt School" /></label>
+                <label class="field"><span>Household size <b class="req">*</b></span><input id="householdInput" type="number" min="1" max="30" value="4" required /></label>
+                <label class="field"><span>Area / Sector</span>
+                  <select id="areaInput"><option>Sector A</option><option>Sector B</option><option>Sector C</option><option>Sector D</option></select>
+                </label>
+                <label class="field"><span>Need</span>
+                  <select id="needInput"><option value="RESCUE">Rescue / Evacuation</option><option value="MEDICAL">Medical Help</option><option value="FOOD">Food / Relief</option><option value="SHELTER">Shelter</option></select>
+                </label>
+                <div class="field full">
+                  <span>Vulnerability flags</span>
+                  <div class="checks">
+                    <label class="check"><input type="checkbox" id="medicalInput" /> <span>Medical emergency</span></label>
+                    <label class="check"><input type="checkbox" id="childrenInput" /> <span>Children present</span></label>
+                    <label class="check"><input type="checkbox" id="elderlyInput" /> <span>Elderly present</span></label>
+                  </div>
+                </div>
+                <label class="field full"><span>Notes (optional)</span><textarea id="notesInput" rows="3" placeholder="Water level, trapped people, access issue..."></textarea></label>
+
+                <div class="priority-preview full" id="priorityPreview">
+                  <div class="preview-label">PRIORITY PREVIEW (explainable)</div>
+                  <div class="preview-score" id="previewScore">Score: 8 (LOW)</div>
+                  <div class="preview-reason" id="previewReason">Base household score. Add medical/vulnerability flags to see priority change.</div>
+                </div>
+
+                <div class="form-footer full">
+                  <p class="muted small" id="formHint">You are online. Request will be submitted to the command desk immediately.</p>
+                  <div class="form-actions">
+                    <button type="button" class="tide-btn ghost" id="clearFormBtn">Clear</button>
+                    <button type="submit" class="tide-btn primary" id="submitRequestBtn">Submit Ticket</button>
+                  </div>
+                </div>
+                <p class="form-message full" id="formMessage" role="status" aria-live="polite"></p>
+              </form>
+            </div>
+
+            <div class="paper-card">
+              <div class="panel-head">
+                <h3 class="panel-title">My Tickets</h3>
+                <button class="tide-btn ghost small" id="refreshStatusBtn" type="button">Refresh</button>
+              </div>
+              <p class="muted small">Requests submitted from this browser session/device (local demo storage).</p>
+              <div class="table-wrap">
+                <table class="ledger-table">
+                  <thead><tr><th>ID</th><th>Location</th><th>Need</th><th>Priority</th><th>Status</th></tr></thead>
+                  <tbody id="myRequestsTable"></tbody>
+                </table>
+              </div>
+              <div class="empty-state" id="myRequestsEmpty">
+                <div class="empty-icon">⎈</div>
+                <p>No tickets yet. Submit the form to create one.</p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TRACKER -->
+        <section class="page" id="page-tracker">
+          <div class="page-head">
+            <div>
+              <p class="eyebrow">TICKET TRACKER</p>
+              <h2 class="display small">Track your request.</h2>
+              <p class="muted">Waybill-style status for the latest ticket from this device.</p>
+            </div>
+          </div>
+          <div class="paper-card" id="trackerCard">
+            <div class="tracker-empty" id="trackerEmpty">
+              <div class="empty-icon">⚓</div>
+              <h3>No ticket selected</h3>
+              <p class="muted">Submit a resident request first. The latest ticket will appear here.</p>
+              <button class="tide-btn secondary" data-goto="resident">Go to Resident Portal</button>
+            </div>
+            <div class="tracker-body" id="trackerBody" style="display:none">
+              <div class="waybill">
+                <div class="waybill-top">
+                  <div>
+                    <div class="waybill-label">RESCUE WAYBILL</div>
+                    <div class="waybill-id" id="trackId">RR-0000</div>
+                  </div>
+                  <div class="stamp" id="trackStamp">PENDING</div>
+                </div>
+                <div class="waybill-grid">
+                  <div><span class="wl">Location</span><strong id="trackLocation"></strong></div>
+                  <div><span class="wl">Need</span><strong id="trackNeed"></strong></div>
+                  <div><span class="wl">Priority</span><strong id="trackPriority"></strong></div>
+                  <div><span class="wl">Status</span><strong id="trackStatus"></strong></div>
+                </div>
+                <div class="tide-stepper" id="trackStepper">
+                  <div class="stepper-step" data-step="PENDING"><span class="stepper-dot"></span><span>Received</span></div>
+                  <div class="stepper-step" data-step="ASSIGNED"><span class="stepper-dot"></span><span>Assigned</span></div>
+                  <div class="stepper-step" data-step="ENROUTE"><span class="stepper-dot"></span><span>En route</span></div>
+                  <div class="stepper-step" data-step="COMPLETED"><span class="stepper-dot"></span><span>Completed</span></div>
+                </div>
+                <div class="muted small" id="trackNote"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+        <!-- COMMAND TABLE -->
+        <section class="page" id="page-command">
+          <div class="page-head">
+            <div>
+              <p class="eyebrow">COORDINATOR / COMMAND TABLE</p>
+              <h2 class="display small">Dispatch with evidence, not guesswork.</h2>
+              <p class="muted">Prioritized queue, safe assignment (lock + atomic DB update), live audit feed.</p>
+            </div>
+            <div class="admin-controls">
+              <div class="mode-chip">MODE: <strong>COORDINATOR</strong></div>
+              <button class="tide-btn secondary small" id="toggleNetworkBtn" type="button">Go Offline</button>
+              <button class="tide-btn ghost small" id="syncBtn" type="button">Sync Outbox</button>
+              <button class="tide-btn ghost small" id="exportCsvBtn" type="button">Export CSV</button>
+            </div>
+          </div>
+
+          <div class="kpi-strip">
+            <div class="kpi paper-card"><span class="kpi-label">Total</span><strong id="kpiTotal">0</strong></div>
+            <div class="kpi paper-card"><span class="kpi-label">Pending</span><strong id="kpiPending">0</strong></div>
+            <div class="kpi paper-card"><span class="kpi-label">Assigned</span><strong id="kpiAssigned">0</strong></div>
+            <div class="kpi paper-card"><span class="kpi-label">Completed</span><strong id="kpiCompleted">0</strong></div>
+            <div class="kpi paper-card"><span class="kpi-label">Offline Outbox</span><strong id="kpiOffline">0</strong></div>
+          </div>
+
+          <div class="two-col">
+            <div class="paper-card">
+              <div class="panel-head">
+                <h3 class="panel-title">Priority Queue (Waybills)</h3>
+                <select id="statusFilter" class="strip-select">
+                  <option value="ALL">All statuses</option>
+                  <option value="PENDING">Pending</option>
+                  <option value="ASSIGNED">Assigned</option>
+                  <option value="COMPLETED">Completed</option>
+                  <option value="QUEUED_OFFLINE">Queued Offline</option>
+                </select>
+              </div>
+              <div class="table-wrap">
+                <table class="ledger-table">
+                  <thead><tr><th>Priority</th><th>ID</th><th>Area</th><th>Location</th><th>Need</th><th>HH</th><th>Status</th></tr></thead>
+                  <tbody id="adminRequestsTable"></tbody>
+                </table>
+              </div>
+              <div class="empty-state" id="adminRequestsEmpty"><div class="empty-icon">☱</div><p>No requests yet.</p></div>
+            </div>
+
+            <div class="paper-card">
+              <div class="panel-head">
+                <h3 class="panel-title">Assign Resource</h3>
+                <button class="tide-btn ghost small" id="assignSignInBtn" type="button" data-goto="account" hidden>Sign in to dispatch</button>
+              </div>
+              <div class="assign-box">
+                <label class="field"><span>Pending request</span><select id="assignRequestSelect"></select></label>
+                <label class="field"><span>Available resource</span><select id="assignResourceSelect"></select></label>
+                <label class="field"><span>Coordinator</span><input id="coordinatorInput" value="coord" /></label>
+                <button class="tide-btn primary" id="assignBtn" type="button">Assign Selected</button>
+                <p class="form-message" id="assignMessage" role="status" aria-live="polite"></p>
+              </div>
+              <div class="wave-divider"><svg viewBox="0 0 600 20" preserveAspectRatio="none"><path d="M0,10 C40,0 80,20 120,10 C160,0 200,20 240,10 C280,0 320,20 360,10 C400,0 440,20 480,10 C520,0 560,20 600,10" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></div>
+              <div class="panel-head compact"><h3 class="subhead">Fleet / Resources</h3><span class="muted small" id="resourceSummary"></span></div>
+              <div class="resource-list" id="resourceList"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- RELIEF -->
+        <section class="page" id="page-relief">
+          <div class="page-head">
+            <div>
+              <p class="eyebrow">RELIEF BOARD</p>
+              <h2 class="display small">Food & supplies, tracked safely.</h2>
+              <p class="muted">Donations are claimed through the backend with atomic stock checks (no overselling).</p>
+            </div>
+            <button class="tide-btn secondary small" id="reliefSignInBtn" type="button" data-goto="account" hidden>Sign in to claim supplies</button>
+          </div>
+          <div class="two-col">
+            <div class="paper-card">
+              <div class="panel-head"><h3 class="panel-title">Donations (Food Boxes)</h3><span class="muted small">claim via API</span></div>
+              <div class="table-wrap">
+                <table class="ledger-table">
+                  <thead><tr><th>Donation</th><th>Donor</th><th>Category</th><th>Remaining</th><th>Action</th></tr></thead>
+                  <tbody id="donationsTable"></tbody>
+                </table>
+              </div>
+            </div>
+            <div class="paper-card">
+              <div class="panel-head"><h3 class="panel-title">Relief Notes</h3></div>
+              <ul class="reason-list" id="reliefNotes">
+                <li>Claims use a per-donation lock + atomic SQL condition (<code>remaining_boxes >= ?</code>).</li>
+                <li>Two charities cannot over-claim the same boxes (stress-tested in JUnit).</li>
+                <li>Expiry logic exists in backend service (<code>ExpiryService</code>).</li>
+                <li>For exhibition: show one claim, then simulate concurrent claims in tests.</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        <!-- HOW TO USE / GUIDE -->
+        <section class="page" id="page-guide">
+          <div class="page-head">
+            <div>
+              <p class="eyebrow">HOW TO USE / EVALUATOR GUIDE</p>
+              <h2 class="display small">Use the desk like a real flood-response team.</h2>
+              <p class="muted">This page explains every feature and gives a 3-minute demo script for a teacher/evaluator.</p>
+            </div>
+            <div class="mode-chip">MODE: <strong>GUIDE</strong></div>
+          </div>
+
+          <div class="two-col">
+            <div class="paper-card landing-block">
+              <div class="panel-head"><h3 class="panel-title">A. Normal usage (step by step)</h3></div>
+              <ol class="demo-list">
+                <li><strong>Resident Portal:</strong> enter a landmark, household size, area, need, and vulnerability flags. Watch the priority score update, then submit. You get a UUID ticket.</li>
+                <li><strong>Ticket Tracker:</strong> see the latest ticket as a waybill with Received → Assigned → En route → Completed steps.</li>
+                <li><strong>Command Table:</strong> review the priority queue, select a pending request + available resource, then assign. The Java backend uses a lock + atomic SQLite update so the same boat cannot be assigned twice.</li>
+                <li><strong>Relief Board:</strong> claim food boxes. The backend checks remaining stock atomically, so two charities cannot over-claim the same boxes.</li>
+                <li><strong>Logbook:</strong> view immutable audit events: request submission, assignment, food claim, login/logout, resource/donation creation.</li>
+                <li><strong>Severity selector:</strong> switch CALM → WATCH → WARNING → EMERGENCY to show how the theme and gauge respond to crisis level.</li>
+                <li><strong>Offline flow:</strong> in Command Table click <em>Go Offline</em>, submit a request from Resident Portal, then click <em>Sync Outbox</em> when online. Duplicate UUIDs are rejected on sync.</li>
+                <li><strong>Account:</strong> sign in as <code>coord/coord123</code> or <code>admin/admin123</code>. Your username becomes the assignment actor and your permissions are shown.</li>
+                <li><strong>CSV export:</strong> in Command Table, export the request ledger to CSV.</li>
+              </ol>
+            </div>
+
+            <div class="paper-card landing-block">
+              <div class="panel-head"><h3 class="panel-title">B. 3-minute demo for sir / evaluator</h3><span class="stamp assigned small">SCRIPT</span></div>
+              <ol class="demo-list">
+                <li><strong>Problem (20s):</strong> show this landing page; explain calls/WhatsApp chaos during floods.</li>
+                <li><strong>Resident (40s):</strong> go to Resident Portal, tick Medical + Children, submit a ticket. Point to the explainable score.</li>
+                <li><strong>Tracker (20s):</strong> show the waybill and status steps.</li>
+                <li><strong>Command (50s):</strong> sign in as coord, assign a boat, refresh logbook.</li>
+                <li><strong>Relief (30s):</strong> claim 5 boxes from a donation; explain no overselling.</li>
+                <li><strong>Offline (30s):</strong> go offline, save a ticket in outbox, sync it back.</li>
+                <li><strong>Backend proof (30s):</strong> mention JUnit tests: exactly one boat winner, no food oversell, producer/consumer, deadlock fix, ADTs, generics, fakes, SQLite, SSE, API concurrency.</li>
+              </ol>
+              <p class="muted small">Tip: guests can submit requests; sign in as coordinator or admin before dispatching resources or claiming supplies.</p>
+            </div>
+          </div>
+
+          <div class="section-cards">
+            <article class="paper-card info-card"><div class="card-mark water">1</div><h3>Offline-first</h3><p>Local outbox + UUID idempotent sync keeps field requests from being lost.</p></article>
+            <article class="paper-card info-card"><div class="card-mark accent">2</div><h3>Safe concurrency</h3><p>ReentrantLock + tryLock + atomic SQL update prevents double assignment and overselling.</p></article>
+            <article class="paper-card info-card"><div class="card-mark alert">3</div><h3>Explainable decisions</h3><p>Priority is visible and rule-based, not a black box.</p></article>
+          </div>
+        </section>
+
+        <!-- ACCOUNT / SIGN IN -->
+        <section class="page" id="page-account">
+          <div class="page-head">
+            <div>
+              <p class="eyebrow">ACCOUNT / ACCESS</p>
+              <h2 class="display small">Sign in to the command desk.</h2>
+              <p class="muted">Roles control who can assign resources and manage operations. Requests can still be submitted without signing in.</p>
+            </div>
+            <div class="mode-chip">MODE: <strong id="accountModeLabel">GUEST</strong></div>
+          </div>
+
+          <div class="two-col">
+            <div class="paper-card">
+              <div class="panel-head">
+                <h3 class="panel-title">Sign in</h3>
+                <span class="muted small">Local Java auth (PBKDF2 hashed passwords)</span>
+              </div>
+              <form id="loginForm" class="form-grid" novalidate>
+                <label class="field"><span>Username</span><input id="loginUsername" autocomplete="username" placeholder="e.g. coord" required /></label>
+                <label class="field"><span>Password</span><input id="loginPassword" type="password" autocomplete="current-password" placeholder="Enter password" required /></label>
+                <div class="full form-actions">
+                  <button type="submit" class="tide-btn primary">Sign in</button>
+                  <button type="button" class="tide-btn ghost" id="logoutBtn">Sign out</button>
+                </div>
+                <p class="form-message full" id="loginMessage" role="status" aria-live="polite"></p>
+              </form>
+              <div class="wave-divider"><svg viewBox="0 0 600 20" preserveAspectRatio="none"><path d="M0,10 C40,0 80,20 120,10 C160,0 200,20 240,10 C280,0 320,20 360,10 C400,0 440,20 480,10 C520,0 560,20 600,10" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></div>
+              <div class="muted small">
+                <p style="margin:0 0 8px"><strong>Demo accounts (seeded):</strong></p>
+                <ul class="reason-list" style="margin:0">
+                  <li><code>admin</code> / <code>admin123</code> (full access)</li>
+                  <li><code>coord</code> / <code>coord123</code> (assign/manage operations)</li>
+                  <li><code>volunteer</code> / <code>vol123</code> (volunteer role)</li>
+                </ul>
+              </div>
+            </div>
+
+            <div class="paper-card">
+              <div class="panel-head">
+                <h3 class="panel-title">Current session</h3>
+                <span class="stamp pending small" id="sessionStamp">GUEST</span>
+              </div>
+              <div class="session-grid">
+                <div class="session-row"><span class="wl">Status</span><strong id="sessionStatus">Not signed in</strong></div>
+                <div class="session-row"><span class="wl">Username</span><strong id="sessionUser">-</strong></div>
+                <div class="session-row"><span class="wl">Role</span><strong id="sessionRole">-</strong></div>
+                <div class="session-row"><span class="wl">Permissions</span><strong id="sessionPerms" class="small muted">Submit requests, view public dashboard</strong></div>
+              </div>
+              <div class="wave-divider"><svg viewBox="0 0 600 20" preserveAspectRatio="none"><path d="M0,10 C40,0 80,20 120,10 C160,0 200,20 240,10 C280,0 320,20 360,10 C400,0 440,20 480,10 C520,0 560,20 600,10" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></div>
+              <h4 class="subhead" style="margin:0 0 8px">What each role can do</h4>
+              <ul class="reason-list" id="roleGuide">
+                <li><strong>Guest:</strong> submit request tickets, track local ticket, view dashboard.</li>
+                <li><strong>Coordinator:</strong> assign resources, manage dispatch operations, claim supplies.</li>
+                <li><strong>Admin:</strong> everything coordinator can do + system/demo administration.</li>
+                <li><strong>Volunteer:</strong> volunteer identity (status-update flows can be extended next).</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        <!-- LOGBOOK -->
+        <section class="page" id="page-logbook">
+          <div class="page-head">
+            <div>
+              <p class="eyebrow">LOGBOOK / AUDIT</p>
+              <h2 class="display small">Immutable record of actions.</h2>
+              <p class="muted">Backend audit events (SQLite). The browser only displays them.</p>
+            </div>
+            <button class="tide-btn ghost small" id="refreshAuditBtn" type="button">Refresh Log</button>
+          </div>
+          <div class="paper-card">
+            <div class="panel-head"><h3 class="panel-title">Audit Ledger</h3><span class="muted small" id="auditCount">0 entries</span></div>
+            <div class="table-wrap">
+              <table class="ledger-table">
+                <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Details</th></tr></thead>
+                <tbody id="auditTable"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- STYLE GUIDE -->
+        <section class="page" id="page-style">
+          <div class="page-head">
+            <div>
+              <p class="eyebrow">STYLE GUIDE / SYSTEM</p>
+              <h2 class="display small">Tide Ledger components.</h2>
+              <p class="muted">Fonts, tokens, buttons, stamps, tickets, and severity states.</p>
+            </div>
+          </div>
+
+          <div class="two-col">
+            <div class="paper-card">
+              <div class="panel-head"><h3 class="panel-title">Fonts (local @font-face, no CDN)</h3></div>
+              <div class="font-status-list" id="fontStatusList">
+                <div class="font-row"><span class="font-name">Fraunces (display)</span><span class="font-badge" id="font-fraunces">checking...</span></div>
+                <div class="font-row"><span class="font-name">Bricolage Grotesque (UI)</span><span class="font-badge" id="font-bricolage">checking...</span></div>
+                <div class="font-row"><span class="font-name">Martian Mono (data)</span><span class="font-badge" id="font-mono">checking...</span></div>
+                <div class="font-row"><span class="font-name">Noto Nastaliq Urdu (Urdu)</span><span class="font-badge" id="font-urdu">checking...</span></div>
+              </div>
+              <p class="muted small" style="margin-top:10px">Font files go in <code>src/main/resources/web/fonts/</code>. See README there. App works with fallbacks.</p>
+              <div class="wave-divider"><svg viewBox="0 0 600 20" preserveAspectRatio="none"><path d="M0,10 C40,0 80,20 120,10 C160,0 200,20 240,10 C280,0 320,20 360,10 C400,0 440,20 480,10 C520,0 560,20 600,10" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></div>
+              <div class="type-samples">
+                <div class="sample-display">Fraunces Display 123</div>
+                <div class="sample-body">Bricolage Grotesque body text for calm field instructions.</div>
+                <div class="sample-mono">MONO 24.8607°N 67.0011°E  2026-12-15 13:02</div>
+                <div class="sample-urdu" dir="rtl">اردو نمونہ — امدادی درخواست</div>
+              </div>
+            </div>
+
+            <div class="paper-card">
+              <div class="panel-head"><h3 class="panel-title">Components</h3></div>
+              <div class="component-stack">
+                <div class="component-row">
+                  <button class="tide-btn primary">Primary Tide Button</button>
+                  <button class="tide-btn secondary">Secondary</button>
+                  <button class="tide-btn ghost">Ghost</button>
+                  <button class="tide-btn danger">Danger</button>
+                </div>
+                <div class="component-row">
+                  <span class="stamp pending">PENDING</span>
+                  <span class="stamp assigned">ASSIGNED</span>
+                  <span class="stamp completed">COMPLETED</span>
+                  <span class="stamp rejected">REJECTED</span>
+                </div>
+                <div class="component-row">
+                  <div class="mini-waybill">
+                    <div class="mini-waybill-top"><span>WAYBILL RR-1024</span><span class="stamp pending small">PENDING</span></div>
+                    <div class="muted small">Sector A • MEDICAL • HH 6</div>
+                  </div>
+                </div>
+                <div class="component-row">
+                  <label class="sluice"><input type="checkbox" id="demoSluice" checked /><span class="sluice-ui"></span><span>Sluice toggle</span></label>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+      </main>
+
+      <footer class="footer">
+        <div>
+          <strong>RahatRelay</strong> <span class="muted">— Tide Ledger flood response desk (Java 21 + SQLite + hand-written ADTs/locks).</span>
+        </div>
+        <div class="muted small">No CDN • No framework • Local-first demo</div>
+      </footer>
+    </div>
+  </div>
+
+  <div class="toast-wrap" id="toastWrap" aria-live="polite" aria-atomic="true"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

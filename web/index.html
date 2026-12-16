@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RahatRelay - Flood Rescue and Relief Coordination</title>
+  <meta name="description" content="Offline-first flood rescue and relief coordination platform for residents and admins." />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="bg-orb orb-a"></div>
+  <div class="bg-orb orb-b"></div>
+  <div class="bg-grid"></div>
+
+  <header class="topbar" id="topbar">
+    <a class="brand" href="#home" aria-label="RahatRelay home">
+      <span class="brand-mark">RR</span>
+      <span class="brand-text">Rahat<span>Relay</span></span>
+    </a>
+    <button class="menu-toggle" id="menuToggle" aria-label="Open menu" aria-expanded="false" aria-controls="mainNav">
+      <span></span><span></span><span></span>
+    </button>
+    <nav class="nav" id="mainNav">
+      <a href="#home" class="nav-link active">Home</a>
+      <a href="#problem" class="nav-link">Problem</a>
+      <a href="#resident" class="nav-link">Resident Portal</a>
+      <a href="#admin" class="nav-link">Admin Console</a>
+      <a href="#features" class="nav-link">Features</a>
+    </nav>
+    <div class="topbar-actions">
+      <div class="network-pill online" id="networkPill" title="Simulated connectivity state">
+        <span class="dot"></span><span id="networkText">Online</span>
+      </div>
+      <button class="btn btn-ghost btn-small" id="themeBtn" type="button">Light mode</button>
+    </div>
+  </header>
+
+  <main id="home" class="page">
+    <section class="hero section">
+      <div class="hero-copy reveal">
+        <p class="eyebrow">SE-312L Semester Project | Offline-First Disaster Response</p>
+        <h1>Flood rescue coordination<br><span class="gradient-text">when the internet fails.</span></h1>
+        <p class="lead">
+          RahatRelay is a local-first flood response platform. Residents can submit rescue requests even without connectivity,
+          while admins prioritize urgent cases, assign resources safely, manage relief, and sync data when the network returns.
+        </p>
+        <div class="hero-cta">
+          <a class="btn btn-primary" href="#resident">Request Help (Resident)</a>
+          <a class="btn btn-secondary" href="#admin">Open Admin Console</a>
+          <button class="btn btn-ghost" id="runDemoBtn" type="button">Load Demo Scenario</button>
+        </div>
+        <div class="hero-trust">
+          <span class="trust-item"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Offline queue + auto sync</span>
+          <span class="trust-item"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Explainable priority</span>
+          <span class="trust-item"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Safe resource assignment</span>
+        </div>
+      </div>
+
+      <div class="hero-panel glass reveal delay-1">
+        <div class="panel-header">
+          <div>
+            <p class="panel-kicker">Live Command Snapshot</p>
+            <h2>Mission Control</h2>
+          </div>
+          <span class="live-badge"><span class="pulse"></span>Live Demo</span>
+        </div>
+
+        <div class="snapshot-grid">
+          <div class="stat-card">
+            <p class="stat-label">Pending Requests</p>
+            <p class="stat-value" id="statPending">0</p>
+            <p class="stat-note">Need action</p>
+          </div>
+          <div class="stat-card">
+            <p class="stat-label">Assigned Cases</p>
+            <p class="stat-value" id="statAssigned">0</p>
+            <p class="stat-note">Teams dispatched</p>
+          </div>
+          <div class="stat-card">
+            <p class="stat-label">Food Boxes Ready</p>
+            <p class="stat-value" id="statFood">0</p>
+            <p class="stat-note">Relief stock</p>
+          </div>
+          <div class="stat-card">
+            <p class="stat-label">Available Resources</p>
+            <p class="stat-value" id="statResources">0</p>
+            <p class="stat-note">Boats / teams</p>
+          </div>
+        </div>
+
+        <div class="activity-panel">
+          <div class="activity-head">
+            <h3>Live Activity</h3>
+            <span class="subtle" id="lastUpdated">Updated just now</span>
+          </div>
+          <ul class="activity-feed" id="activityFeed"></ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="problem">
+      <div class="section-head reveal">
+        <p class="eyebrow">Real-life problem</p>
+        <h2>Built for flood emergencies, not just a classroom demo.</h2>
+        <p class="section-lead">When floods hit, communication breaks and coordination becomes chaotic. RahatRelay keeps the response workflow usable, local, and organized.</p>
+      </div>
+      <div class="cards-3">
+        <article class="info-card glass reveal">
+          <div class="icon-bubble danger">!</div>
+          <h3>The problem</h3>
+          <p>Mobile networks fail, roads are blocked, and requests come from scattered channels. Manual coordination causes delays, duplicate dispatches, and missed vulnerable people.</p>
+        </article>
+        <article class="info-card glass reveal delay-1">
+          <div class="icon-bubble cyan">&#10003;</div>
+          <h3>The solution</h3>
+          <p>RahatRelay provides one offline-capable platform: residents submit requests, admins see a priority queue, assign resources safely, manage relief, and sync when online again.</p>
+        </article>
+        <article class="info-card glass reveal delay-2">
+          <div class="icon-bubble mint">&#9678;</div>
+          <h3>Who uses it</h3>
+          <p><strong>Residents:</strong> request help and track status.<br><strong>Admins:</strong> dispatch, monitor, report.<br><strong>Exhibitors:</strong> run a guided live demo.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section" id="how">
+      <div class="section-head reveal">
+        <p class="eyebrow">How it works</p>
+        <h2>Simple flow. Real impact.</h2>
+      </div>
+      <div class="steps">
+        <div class="step glass reveal">
+          <div class="step-num">1</div>
+          <h3>Resident submits request</h3>
+          <p>Location, household, medical/vulnerability details. The request is saved locally if offline.</p>
+        </div>
+        <div class="step glass reveal delay-1">
+          <div class="step-num">2</div>
+          <h3>System prioritizes fairly</h3>
+          <p>Transparent scoring ranks urgent cases by medical need, vulnerability, household size, and wait time.</p>
+        </div>
+        <div class="step glass reveal delay-2">
+          <div class="step-num">3</div>
+          <h3>Admin assigns resources</h3>
+          <p>Boats and teams are assigned with safe conflict handling and visible status updates.</p>
+        </div>
+        <div class="step glass reveal delay-3">
+          <div class="step-num">4</div>
+          <h3>Sync and report</h3>
+          <p>Offline requests sync automatically, relief is tracked, and reports can be exported for records.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="resident">
+      <div class="section-head row reveal">
+        <div>
+          <p class="eyebrow">Resident portal</p>
+          <h2>Request help in seconds.</h2>
+          <p class="section-lead">Designed for stressed users and low-connectivity situations. Clear form, local save, and status tracking.</p>
+        </div>
+        <div class="mode-chip">Mode: <strong>Resident</strong></div>
+      </div>
+
+      <div class="two-col">
+        <div class="glass panel reveal">
+          <div class="panel-title-row">
+            <h3>New Rescue Request</h3>
+            <span class="subtle" id="draftStatus">Offline-safe local demo</span>
+          </div>
+          <form id="requestForm" class="form-grid" novalidate>
+            <label class="field">
+              <span>Location / Landmark <span class="req">*</span></span>
+              <input id="locationInput" type="text" placeholder="e.g., Street 4, near Govt School" maxlength="80" required />
+            </label>
+            <label class="field">
+              <span>Household size <span class="req">*</span></span>
+              <input id="householdInput" type="number" min="1" max="30" value="4" required />
+            </label>
+            <label class="field">
+              <span>Area / Sector</span>
+              <select id="areaInput">
+                <option value="Sector A">Sector A (Low-lying)</option>
+                <option value="Sector B">Sector B (River side)</option>
+                <option value="Sector C">Sector C (Urban)</option>
+                <option value="Sector D">Sector D (Hillside)</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Primary need</span>
+              <select id="needInput">
+                <option value="RESCUE">Rescue / Evacuation</option>
+                <option value="MEDICAL">Medical Help</option>
+                <option value="FOOD">Food / Relief</option>
+                <option value="SHELTER">Shelter</option>
+              </select>
+            </label>
+            <div class="field full">
+              <span>Vulnerability flags</span>
+              <div class="checks">
+                <label class="check"><input type="checkbox" id="medicalInput" /> <span>Medical emergency</span></label>
+                <label class="check"><input type="checkbox" id="childrenInput" /> <span>Children present</span></label>
+                <label class="check"><input type="checkbox" id="elderlyInput" /> <span>Elderly present</span></label>
+              </div>
+            </div>
+            <label class="field full">
+              <span>Notes (optional)</span>
+              <textarea id="notesInput" rows="3" placeholder="Any extra detail (water level, trapped people, access issue)"></textarea>
+            </label>
+            <div class="form-footer full">
+              <p class="form-hint" id="formHint">If you go offline, the request will be saved locally and synced when connection returns.</p>
+              <div class="form-actions">
+                <button type="button" class="btn btn-ghost" id="clearFormBtn">Clear</button>
+                <button type="submit" class="btn btn-primary" id="submitRequestBtn">Submit Request</button>
+              </div>
+            </div>
+            <p class="form-message full" id="formMessage" role="status" aria-live="polite"></p>
+          </form>
+        </div>
+
+        <div class="glass panel reveal delay-1">
+          <div class="panel-title-row">
+            <h3>My Request Status</h3>
+            <button class="btn btn-ghost btn-small" id="refreshStatusBtn" type="button">Refresh</button>
+          </div>
+          <p class="subtle">Requests submitted from this browser (stored locally for demo).</p>
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Location</th>
+                  <th>Need</th>
+                  <th>Priority</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="myRequestsTable"></tbody>
+            </table>
+          </div>
+          <div class="empty-state" id="myRequestsEmpty">No requests yet. Submit the form to see it appear here.</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="admin">
+      <div class="section-head row reveal">
+        <div>
+          <p class="eyebrow">Admin console</p>
+          <h2>Coordinate rescue and relief from one dashboard.</h2>
+          <p class="section-lead">Admins can review priority, assign resources, manage food claims, simulate offline sync, and export reports.</p>
+        </div>
+        <div class="admin-controls">
+          <div class="mode-chip">Mode: <strong>Admin</strong></div>
+          <button class="btn btn-secondary btn-small" id="toggleNetworkBtn" type="button">Go Offline</button>
+          <button class="btn btn-ghost btn-small" id="syncBtn" type="button">Sync Now</button>
+        </div>
+      </div>
+
+      <div class="admin-kpis reveal">
+        <div class="kpi glass"><span class="kpi-label">Total Requests</span><strong id="kpiTotal">0</strong></div>
+        <div class="kpi glass"><span class="kpi-label">Pending</span><strong id="kpiPending">0</strong></div>
+        <div class="kpi glass"><span class="kpi-label">Assigned</span><strong id="kpiAssigned">0</strong></div>
+        <div class="kpi glass"><span class="kpi-label">Completed</span><strong id="kpiCompleted">0</strong></div>
+        <div class="kpi glass"><span class="kpi-label">Offline Queue</span><strong id="kpiOffline">0</strong></div>
+      </div>
+
+      <div class="two-col admin-main">
+        <div class="glass panel reveal">
+          <div class="panel-title-row">
+            <h3>Priority Request Queue</h3>
+            <div class="inline-actions">
+              <select id="statusFilter" class="select-sm">
+                <option value="ALL">All statuses</option>
+                <option value="PENDING">Pending</option>
+                <option value="ASSIGNED">Assigned</option>
+                <option value="COMPLETED">Completed</option>
+                <option value="QUEUED_OFFLINE">Queued Offline</option>
+              </select>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>Priority</th>
+                  <th>ID</th>
+                  <th>Area</th>
+                  <th>Location</th>
+                  <th>Need</th>
+                  <th>Household</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="adminRequestsTable"></tbody>
+            </table>
+          </div>
+          <div class="empty-state" id="adminRequestsEmpty">No requests in the system yet.</div>
+        </div>
+
+        <div class="glass panel reveal delay-1">
+          <div class="panel-title-row">
+            <h3>Assign Resource</h3>
+            <span class="subtle">Safe manual assignment (demo)</span>
+          </div>
+          <div class="assign-box">
+            <label class="field">
+              <span>Select pending request</span>
+              <select id="assignRequestSelect"></select>
+            </label>
+            <label class="field">
+              <span>Select available resource</span>
+              <select id="assignResourceSelect"></select>
+            </label>
+            <button class="btn btn-primary" id="assignBtn" type="button">Assign Selected</button>
+            <p class="form-message" id="assignMessage" role="status" aria-live="polite"></p>
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="panel-title-row">
+            <h3>Resources</h3>
+            <span class="subtle" id="resourceSummary"></span>
+          </div>
+          <div class="resource-list" id="resourceList"></div>
+        </div>
+      </div>
+
+      <div class="two-col">
+        <div class="glass panel reveal">
+          <div class="panel-title-row">
+            <h3>Relief Inventory (Food Boxes)</h3>
+            <button class="btn btn-ghost btn-small" id="resetDemoBtn" type="button">Reset Demo Data</button>
+          </div>
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>Donation</th>
+                  <th>Donor</th>
+                  <th>Remaining</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="donationsTable"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="glass panel reveal delay-1">
+          <div class="panel-title-row">
+            <h3>Operations Log</h3>
+            <button class="btn btn-ghost btn-small" id="exportCsvBtn" type="button">Export CSV</button>
+          </div>
+          <ul class="log-list" id="opsLog"></ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="features">
+      <div class="section-head reveal">
+        <p class="eyebrow">Project features</p>
+        <h2>Detailed features for exhibition and real-world use.</h2>
+        <p class="section-lead">This web version demonstrates the same core RahatRelay workflows in a clean, scrollable, responsive interface.</p>
+      </div>
+      <div class="feature-grid">
+        <article class="feature-card glass reveal"><h3>Offline-first requests</h3><p>Residents can submit requests during outages. Requests are saved locally and marked for sync.</p></article>
+        <article class="feature-card glass reveal"><h3>Auto sync simulation</h3><p>When network comes back online, queued requests sync into the admin queue automatically.</p></article>
+        <article class="feature-card glass reveal"><h3>Explainable AI priority</h3><p>Priority score is transparent (medical, vulnerable people, household size, wait time).</p></article>
+        <article class="feature-card glass reveal"><h3>Admin assignment workflow</h3><p>Admins can select a pending case and assign an available boat/team with status tracking.</p></article>
+        <article class="feature-card glass reveal"><h3>Relief management</h3><p>Food donations can be tracked and claimed safely with remaining-quantity checks.</p></article>
+        <article class="feature-card glass reveal"><h3>Live dashboard metrics</h3><p>KPIs update instantly when requests are submitted, assigned, synced, or completed.</p></article>
+        <article class="feature-card glass reveal"><h3>Risk forecast tool</h3><p>A simple flood-risk estimator helps plan evacuations using rainfall, elevation, and hours.</p></article>
+        <article class="feature-card glass reveal"><h3>CSV export</h3><p>Admins can export request data for reporting and documentation.</p></article>
+      </div>
+    </section>
+
+    <section class="section" id="tools">
+      <div class="two-col">
+        <div class="glass panel reveal">
+          <div class="panel-title-row">
+            <h3>AI Dispatch Advisor (Explainable)</h3>
+            <span class="subtle">Transparent scoring</span>
+          </div>
+          <p class="subtle">Select a request to see why it is prioritized. This uses a rule-based score (easy to explain in viva/exhibition).</p>
+          <label class="field">
+            <span>Request</span>
+            <select id="advisorSelect"></select>
+          </label>
+          <div class="score-box" id="advisorScore">Score: --</div>
+          <ul class="reason-list" id="advisorReasons"></ul>
+        </div>
+
+        <div class="glass panel reveal delay-1">
+          <div class="panel-title-row">
+            <h3>Flood Risk Forecast</h3>
+            <span class="subtle">Planning tool</span>
+          </div>
+          <p class="subtle">Estimate risk from rainfall, elevation, and time horizon (demo model for proactive planning).</p>
+          <div class="form-grid">
+            <label class="field">
+              <span>Rainfall (mm)</span>
+              <input id="rainInput" type="number" min="0" max="300" value="120" />
+            </label>
+            <label class="field">
+              <span>Elevation (m)</span>
+              <input id="elevationInput" type="number" min="0" max="500" value="35" />
+            </label>
+            <label class="field full">
+              <span>Forecast horizon (hours)</span>
+              <input id="hoursInput" type="number" min="1" max="72" value="6" />
+            </label>
+          </div>
+          <div class="form-actions" style="margin-top:12px;">
+            <button class="btn btn-primary" id="calcRiskBtn" type="button">Calculate Risk</button>
+          </div>
+          <div class="risk-result" id="riskResult">
+            <div class="risk-badge medium" id="riskBadge">MEDIUM</div>
+            <p id="riskText">Enter values and calculate risk.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section reveal" id="demo-script">
+      <div class="glass panel demo-script">
+        <div>
+          <p class="eyebrow">Exhibition demo script (2-3 min)</p>
+          <h2>Show the full story quickly</h2>
+          <ol class="demo-list">
+            <li>Open the landing page and explain the flood-coordination problem.</li>
+            <li>Submit a resident request (mark medical emergency) and show it in "My Request Status".</li>
+            <li>In Admin Console, assign a boat/team to the pending request.</li>
+            <li>Click <strong>Go Offline</strong>, submit another request, then <strong>Go Online</strong> and <strong>Sync Now</strong>.</li>
+            <li>Show AI Dispatch explanation, Risk Forecast, and Export CSV.</li>
+          </ol>
+        </div>
+        <div class="demo-script-actions">
+          <a class="btn btn-primary" href="#resident">Start at Resident Portal</a>
+          <a class="btn btn-secondary" href="#admin">Jump to Admin Console</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div>
+      <div class="brand footer-brand">
+        <span class="brand-mark">RR</span>
+        <span class="brand-text">Rahat<span>Relay</span></span>
+      </div>
+      <p class="subtle">Offline-first flood rescue and relief coordination platform (Semester Project).</p>
+    </div>
+    <div class="footer-links">
+      <a href="#home">Home</a>
+      <a href="#resident">Resident</a>
+      <a href="#admin">Admin</a>
+      <a href="#features">Features</a>
+    </div>
+  </footer>
+
+  <div class="toast-wrap" id="toastWrap" aria-live="polite" aria-atomic="true"></div>
+  <script src="app.js"></script>
+</body>
+</html>

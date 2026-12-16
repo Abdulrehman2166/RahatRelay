@@ -1,0 +1,16 @@
+﻿/web/node_modules/
+/web/dist/
+/target/
+/.github/modernize/
+.DS_Store
+Thumbs.db
+*.log
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+.env
+.env.*
+!.env.example
+.vscode/
+.idea/
