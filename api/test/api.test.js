@@ -159,6 +159,52 @@ for (const engine of ["node", "sqljs"]) {
       assert.equal(completeRes.status, 200);
       assert.equal(completeRes.body.request.status, "COMPLETED");
 
+      // Atomic food claim & expiry sorting + expired rejection
+      const donationsList = await handleApiRequest({ db, method: "GET", path: "/api/donations" });
+      assert.equal(donationsList.status, 200);
+      assert.equal(donationsList.body.items[0].id, "DON-502");
+      assert.equal(donationsList.body.items[0].expiryStatus, "EXPIRING_SOON");
+      assert.equal(donationsList.body.items.at(-1).id, "DON-503");
+      assert.equal(donationsList.body.items.at(-1).expiryStatus, "EXPIRED");
+
+      const claimExpired = await handleApiRequest({
+        db,
+        method: "POST",
+        path: "/api/claim-food",
+        headers: { authorization: `Bearer ${token}` },
+        body: { donationId: "DON-503", boxes: 5 }
+      });
+      assert.equal(claimExpired.status, 409);
+      assert.match(claimExpired.body.error, /expired/i);
+
+      // Shortest route endpoint respects flood blocking
+      const dryRoute = await handleApiRequest({
+        db,
+        method: "GET",
+        path: "/api/routes/shortest",
+        search: "?from=Sector+A&to=Sector+D&floodLevel=0"
+      });
+      assert.equal(dryRoute.status, 200);
+      assert.deepEqual(dryRoute.body.path, ["Sector A", "Sector B", "Sector D"]);
+
+      const detourRoute = await handleApiRequest({
+        db,
+        method: "GET",
+        path: "/api/routes/shortest",
+        search: "?from=Sector+A&to=Sector+D&floodLevel=1"
+      });
+      assert.equal(detourRoute.status, 200);
+      assert.deepEqual(detourRoute.body.path, ["Sector A", "Sector C", "Sector D"]);
+
+      const blockedRoute = await handleApiRequest({
+        db,
+        method: "GET",
+        path: "/api/routes/shortest",
+        search: "?from=Sector+A&to=Sector+D&floodLevel=3"
+      });
+      assert.equal(blockedRoute.status, 200);
+      assert.equal(blockedRoute.body.routeAvailable, false);
+
       // Atomic food claim
       const claimOk = await handleApiRequest({
         db,

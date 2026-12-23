@@ -7,10 +7,32 @@ import com.rahatrelay.model.RescueRequest;
 import com.rahatrelay.repository.SqliteDonationRepository;
 import com.rahatrelay.repository.SqliteRequestRepository;
 
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Comparator;
 import java.util.List;
 
-/** Marks expired donations/requests. Simple and explicit. */
+/** Marks expired donations/requests and assesses shelf-life urgency for dispatch sorting. */
 public class ExpiryService {
+    public static final Duration EXPIRING_SOON_WINDOW = Duration.ofHours(2);
+
+    public enum ExpiryStatus {
+        EXPIRING_SOON(0),
+        OK(1),
+        EXPIRED(2);
+
+        private final int sortOrder;
+        ExpiryStatus(int sortOrder) { this.sortOrder = sortOrder; }
+        public int sortOrder() { return sortOrder; }
+    }
+
+    public record ExpiryAssessment(
+            ExpiryStatus status,
+            long remainingSeconds,
+            long remainingMinutes,
+            String remainingLabel
+    ) {}
+
     private final SqliteDonationRepository donations;
     private final SqliteRequestRepository requests;
     private final Clock clock;
@@ -24,6 +46,47 @@ public class ExpiryService {
         this.clock = clock;
         this.audit = audit;
         this.events = events;
+    }
+
+    public ExpiryAssessment assess(Donation donation) {
+        return assess(donation, clock.now());
+    }
+
+    public static ExpiryAssessment assess(Donation donation, Instant now) {
+        long seconds = Duration.between(now, donation.expiresAt()).getSeconds();
+        if (donation.isExpired(now) || seconds <= 0) {
+            long agoMinutes = Math.max(0L, Math.abs(seconds) / 60L);
+            String label = agoMinutes >= 60
+                    ? "Expired " + (agoMinutes / 60) + "h " + (agoMinutes % 60) + "m ago"
+                    : (agoMinutes == 0 ? "Expired just now" : "Expired " + agoMinutes + "m ago");
+            return new ExpiryAssessment(ExpiryStatus.EXPIRED, 0L, 0L, label);
+        }
+        long minutes = Math.max(1L, (seconds + 59L) / 60L);
+        String label = formatRemaining(minutes);
+        ExpiryStatus status = seconds <= EXPIRING_SOON_WINDOW.getSeconds()
+                ? ExpiryStatus.EXPIRING_SOON
+                : ExpiryStatus.OK;
+        return new ExpiryAssessment(status, seconds, minutes, label);
+    }
+
+    public List<Donation> sortDonationsByUrgency(List<Donation> list) {
+        return sortDonationsByUrgency(list, clock.now());
+    }
+
+    public static List<Donation> sortDonationsByUrgency(List<Donation> list, Instant now) {
+        return list.stream()
+                .sorted(Comparator
+                        .comparingInt((Donation d) -> assess(d, now).status().sortOrder())
+                        .thenComparing(Donation::expiresAt)
+                        .thenComparing(Donation::id))
+                .toList();
+    }
+
+    private static String formatRemaining(long minutes) {
+        if (minutes < 60) return minutes + "m left";
+        long hours = minutes / 60;
+        long rem = minutes % 60;
+        return rem == 0 ? (hours + "h left") : (hours + "h " + rem + "m left");
     }
 
     public int expireDonations() {

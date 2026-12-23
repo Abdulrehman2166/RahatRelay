@@ -73,11 +73,25 @@ export function Metric({ label, value, detail, accent = false }) {
   );
 }
 
-export function SituationMap({ requests, resources, severity }) {
+const SECTOR_HUBS = {
+  "Sector A": [162, 108],
+  "Sector B": [478, 108],
+  "Sector C": [162, 282],
+  "Sector D": [478, 282]
+};
+
+export function SituationMap({ requests, resources, severity, routePlan }) {
   const pending = requests.filter((request) =>
     request.status === "PENDING" || request.status === "QUEUED_OFFLINE"
   );
   const lowZones = severity === "CALM" ? "" : ` flood-${severity.toLowerCase()}`;
+  const activePairs = new Set();
+  if (routePlan?.routeAvailable && Array.isArray(routePlan.path)) {
+    for (let i = 0; i < routePlan.path.length - 1; i++) {
+      activePairs.add(`${routePlan.path[i]}|${routePlan.path[i + 1]}`);
+      activePairs.add(`${routePlan.path[i + 1]}|${routePlan.path[i]}`);
+    }
+  }
 
   return (
     <div className="map-frame">
@@ -89,7 +103,7 @@ export function SituationMap({ requests, resources, severity }) {
       >
         <title id="zone-map-title">RahatRelay schematic flood response map</title>
         <desc id="zone-map-description">
-          Illustrative map of four demo sectors. Pins show local requests and resources, not GPS locations.
+          Illustrative map of four demo sectors with Dijkstra flood routing and request/resource markers.
         </desc>
         <rect className={`map-zone low-zone${lowZones}`} x="16" y="16" width="294" height="154" rx="22" />
         <rect className="map-zone" x="330" y="16" width="294" height="154" rx="22" />
@@ -102,6 +116,33 @@ export function SituationMap({ requests, resources, severity }) {
         <text className="map-zone-label" x="350" y="223">SECTOR D</text>
         <text className="map-risk-label" x="36" y="68">LOW-LYING ZONE</text>
         <text className="map-risk-label" x="350" y="242">LOW-LYING ZONE</text>
+        {Array.isArray(routePlan?.roads) && routePlan.roads.map((road) => {
+          const p1 = SECTOR_HUBS[road.from];
+          const p2 = SECTOR_HUBS[road.to];
+          if (!p1 || !p2) return null;
+          const isActive = !road.blocked && activePairs.has(`${road.from}|${road.to}`);
+          const mx = (p1[0] + p2[0]) / 2;
+          const my = (p1[1] + p2[1]) / 2;
+          return (
+            <g key={road.id}>
+              <line
+                x1={p1[0]}
+                y1={p1[1]}
+                x2={p2[0]}
+                y2={p2[1]}
+                className={`map-road-edge ${road.blocked ? "blocked" : isActive ? "active" : "passable"}`}
+              >
+                <title>{`${road.name} (${road.from} ↔ ${road.to}, w=${road.weight}) — ${road.blocked ? "FLOODED" : "Passable"}`}</title>
+              </line>
+              {road.blocked && (
+                <g transform={`translate(${mx} ${my})`} className="road-blocked-mark">
+                  <circle r="9" />
+                  <text y="3.5">✕</text>
+                </g>
+              )}
+            </g>
+          );
+        })}
         {pending.map((request, index) => {
           const point = mapPoint(request.area, index);
           const band = priorityBand(request.priorityScore);
@@ -135,12 +176,21 @@ export function SituationMap({ requests, resources, severity }) {
           );
         })}
       </svg>
+      <div className={`route-banner ${routePlan ? (routePlan.routeAvailable ? "valid" : "blocked") : ""}`} role="status" aria-live="polite">
+        {routePlan
+          ? routePlan.routeAvailable
+            ? <><strong>Dijkstra route ({routePlan.from} → {routePlan.to}):</strong> {routePlan.path.join(" → ")} · Distance <code>{routePlan.distance}</code> · {routePlan.blockedRoads?.length || 0} flooded road(s) avoided (Level {routePlan.floodLevel}).</>
+            : <><strong>Route alert:</strong> No passable road between <strong>{routePlan.from}</strong> and <strong>{routePlan.to}</strong> at flood level {routePlan.floodLevel} — consider boat / helicopter dispatch.</>
+          : "Select a ticket or change flood level to preview Dijkstra safest path."}
+      </div>
       <div className="map-legend" aria-label="Map legend">
         <span><i className="legend-dot critical" />Critical request</span>
         <span><i className="legend-dot high" />High request</span>
         <span><i className="legend-dot normal" />Other pending</span>
         <span><i className="legend-dot resource" />Available team</span>
         <span><i className="legend-zone" />Low-lying zone</span>
+        <span><i className="map-legend-route" />Dijkstra safe path</span>
+        <span><i className="map-legend-blocked" />Flooded road</span>
       </div>
       <p className="muted small">Illustrative demo locations only. This map is not GPS or a live flood map.</p>
     </div>
@@ -467,6 +517,7 @@ export function LocationPicker({
   area,
   notes,
   online,
+  labels,
   onLocationChange,
   onSelectLocation,
   onNotify
@@ -576,7 +627,7 @@ export function LocationPicker({
   return (
     <div className="field field-wide location-field">
       <div className="location-header">
-        <label htmlFor="resident-location-input">Where are you? <b>*</b></label>
+        <label htmlFor="resident-location-input">{labels?.whereLabel || "Where are you?"} <b>*</b></label>
         <div className="location-action-bar">
           <button
             type="button"
@@ -585,7 +636,7 @@ export function LocationPicker({
             disabled={locating}
           >
             <span aria-hidden="true">⌖</span>
-            {locating ? "Detecting location…" : "Use current location"}
+            {locating ? "Detecting location…" : (labels?.useCurrentLoc || "Use current location")}
           </button>
           <button
             type="button"
@@ -594,7 +645,7 @@ export function LocationPicker({
             onClick={() => setDrawerOpen((value) => !value)}
           >
             <span aria-hidden="true">◎</span>
-            {drawerOpen ? "Close location" : "Open location"}
+            {drawerOpen ? (labels?.closeLocation || "Close location") : (labels?.openLocation || "Open location")}
           </button>
         </div>
       </div>
@@ -604,7 +655,7 @@ export function LocationPicker({
         value={location}
         maxLength={80}
         required
-        placeholder="Street, village, nearby landmark — or tap Use current location"
+        placeholder={labels?.wherePlaceholder || "Street, village, nearby landmark — or tap Use current location"}
         onChange={(event) => onLocationChange(event.target.value)}
       />
 

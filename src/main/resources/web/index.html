@@ -71,6 +71,8 @@
           </div>
         </div>
         <div class="strip-right">
+          <button class="loc-pill-btn" id="langToggleBtn" type="button" title="Switch language English / اردو" aria-label="Toggle English or Urdu">اردو</button>
+          <button class="loc-pill-btn" id="voiceCmdBtn" type="button" title="Hands-free voice navigation and desk commands" aria-pressed="false"><span aria-hidden="true">🎙</span> Voice Cmd</button>
           <div class="sim-badge" id="simBadge" title="This is a demonstration, not a live emergency response service">
             <span class="sim-dot"></span><span id="simText">Demo only</span>
           </div>
@@ -317,9 +319,9 @@
         <section class="page" id="page-resident">
           <div class="page-head">
             <div>
-              <p class="eyebrow">Request help</p>
-              <h2 class="display small">Tell us what help is needed.</h2>
-              <p class="muted">No account is needed. Add a nearby landmark so the response team can find you.</p>
+              <p class="eyebrow" id="resEyebrow">Request help</p>
+              <h2 class="display small" id="resTitle">Tell us what help is needed.</h2>
+              <p class="muted" id="resDesc">No account is needed. Add a nearby landmark so the response team can find you.</p>
             </div>
             <img class="page-illustration" src="/images/request-help.jpg" alt="A warm glowing signal lantern beside a home overlooking calm rising water" loading="lazy" decoding="async" />
           </div>
@@ -327,13 +329,17 @@
           <div class="two-col">
             <div class="paper-card">
               <div class="panel-head">
-                <h3 class="panel-title">Your help request</h3>
-                <span class="muted small" id="draftStatus">Can be saved if internet drops</span>
+                <h3 class="panel-title" id="resFormHeading">Your help request</h3>
+                <div class="location-action-bar">
+                  <button type="button" class="loc-pill-btn primary" id="voiceIntakeBtn" aria-pressed="false"><span aria-hidden="true">🎙</span> Speak Your Request</button>
+                  <span class="muted small" id="draftStatus">Can be saved if internet drops</span>
+                </div>
               </div>
+              <div class="voice-transcript-banner" id="voiceIntakeStatus" role="status" aria-live="polite" hidden></div>
               <form id="requestForm" class="form-grid" novalidate>
                 <div class="field full location-field">
                   <div class="location-header">
-                    <label for="locationInput">Where are you? <b class="req">*</b></label>
+                    <label for="locationInput"><span id="resWhereLabel">Where are you?</span> <b class="req">*</b></label>
                     <div class="location-action-bar">
                       <button type="button" class="loc-pill-btn primary" id="useCurrentLocationBtn">
                         <span aria-hidden="true">⌖</span> Use current location
@@ -378,22 +384,22 @@
                     </div>
                   </div>
                 </div>
-                <label class="field"><span>How many people need help? <b class="req">*</b></span><input id="householdInput" type="number" min="1" max="30" value="4" required /></label>
-                <label class="field"><span>Area / Sector</span>
+                <label class="field"><span><span id="resPeopleLabel">How many people need help?</span> <b class="req">*</b></span><input id="householdInput" type="number" min="1" max="30" value="4" required /></label>
+                <label class="field"><span id="resAreaLabel">Area / Sector</span>
                   <select id="areaInput"><option>Sector A</option><option>Sector B</option><option>Sector C</option><option>Sector D</option></select>
                 </label>
-                <label class="field"><span>What help is needed most?</span>
+                <label class="field"><span id="resNeedLabel">What help is needed most?</span>
                   <select id="needInput"><option value="RESCUE">Help getting to safety</option><option value="MEDICAL">Medical help</option><option value="FOOD">Food or supplies</option><option value="SHELTER">A safe place to stay</option></select>
                 </label>
                 <div class="field full">
-                  <span>Does anyone need extra help?</span>
+                  <span id="resExtraLegend">Does anyone need extra help?</span>
                   <div class="checks">
-                    <label class="check"><input type="checkbox" id="medicalInput" /> <span>Someone needs urgent medical care</span></label>
-                    <label class="check"><input type="checkbox" id="childrenInput" /> <span>Children are present</span></label>
-                    <label class="check"><input type="checkbox" id="elderlyInput" /> <span>An older person is present</span></label>
+                    <label class="check"><input type="checkbox" id="medicalInput" /> <span id="resMedicalLabel">Someone needs urgent medical care</span></label>
+                    <label class="check"><input type="checkbox" id="childrenInput" /> <span id="resChildrenLabel">Children are present</span></label>
+                    <label class="check"><input type="checkbox" id="elderlyInput" /> <span id="resElderlyLabel">An older person is present</span></label>
                   </div>
                 </div>
-                <label class="field full"><span>Anything else the team should know? (optional)</span><textarea id="notesInput" rows="3" placeholder="Water level, someone trapped, road blocked..."></textarea></label>
+                <label class="field full"><span id="resNotesLabel">Anything else the team should know? (optional)</span><textarea id="notesInput" rows="3" placeholder="Water level, someone trapped, road blocked..."></textarea></label>
 
                 <div class="priority-preview full" id="priorityPreview">
                   <div class="preview-label">Priority estimate for the response team</div>
@@ -414,19 +420,19 @@
 
             <div class="paper-card">
               <div class="panel-head">
-                <h3 class="panel-title">My Tickets</h3>
+                <h3 class="panel-title" id="resMyTicketsTitle">My Tickets</h3>
                 <button class="tide-btn ghost small" id="refreshStatusBtn" type="button">Refresh</button>
               </div>
               <p class="muted small">Requests submitted from this browser session/device (local demo storage).</p>
               <div class="table-wrap">
                 <table class="ledger-table">
-                  <thead><tr><th>ID</th><th>Location</th><th>Need</th><th>Priority</th><th>Status</th></tr></thead>
+                  <thead><tr><th>ID</th><th id="resColLoc">Location</th><th id="resColNeed">Need</th><th id="resColPri">Priority</th><th id="resColStat">Status</th></tr></thead>
                   <tbody id="myRequestsTable"></tbody>
                 </table>
               </div>
               <div class="empty-state" id="myRequestsEmpty">
                 <div class="empty-icon">⎈</div>
-                <p>No tickets yet. Submit the form to create one.</p>
+                <p id="resEmptyCopy">No tickets yet. Submit the form to create one.</p>
               </div>
             </div>
           </div>
@@ -454,34 +460,34 @@
         <section class="page" id="page-tracker">
           <div class="page-head">
             <div>
-              <p class="eyebrow">Request progress</p>
-              <h2 class="display small">Check your latest request.</h2>
-              <p class="muted">This page shows the most recent request sent from this browser.</p>
+              <p class="eyebrow" id="trkEyebrow">Request progress</p>
+              <h2 class="display small" id="trkTitle">Check your latest request.</h2>
+              <p class="muted" id="trkDesc">This page shows the most recent request sent from this browser.</p>
             </div>
             <img class="page-illustration" src="/images/track-request.jpg" alt="A floating glass topographic map showing a glowing route from a home to a rescue boat" loading="lazy" decoding="async" />
           </div>
           <div class="paper-card" id="trackerCard">
             <div class="tracker-empty" id="trackerEmpty">
               <div class="empty-icon">⚓</div>
-              <h3>No request yet</h3>
-              <p class="muted">Send a help request first. Its latest update will appear here.</p>
-              <button class="tide-btn secondary" data-goto="resident">Request help</button>
+              <h3 id="trkEmptyTitle">No request yet</h3>
+              <p class="muted" id="trkEmptyCopy">Send a help request first. Its latest update will appear here.</p>
+              <button class="tide-btn secondary" id="trkRequestHelpBtn" data-goto="resident">Request help</button>
             </div>
             <div class="tracker-body" id="trackerBody" style="display:none">
               <div class="waybill">
                 <div class="waybill-top">
                   <div>
-                    <div class="waybill-label">Request ticket</div>
+                    <div class="waybill-label" id="trkTicketLabel">Request ticket</div>
                     <div class="waybill-id" id="trackId">RR-0000</div>
                   </div>
                   <div class="stamp" id="trackStamp">Pending</div>
                 </div>
                 <div class="waybill-grid">
-                  <div><span class="wl">Location</span><strong id="trackLocation"></strong></div>
-                  <div><span class="wl">Need</span><strong id="trackNeed"></strong></div>
-                  <div><span class="wl">Priority</span><strong id="trackPriority"></strong></div>
-                  <div><span class="wl">Status</span><strong id="trackStatus"></strong></div>
-                  <div><span class="wl">Assigned team</span><strong id="trackResource">-</strong></div>
+                  <div><span class="wl" id="trkLblLoc">Location</span><strong id="trackLocation"></strong></div>
+                  <div><span class="wl" id="trkLblNeed">Need</span><strong id="trackNeed"></strong></div>
+                  <div><span class="wl" id="trkLblPri">Priority</span><strong id="trackPriority"></strong></div>
+                  <div><span class="wl" id="trkLblStat">Status</span><strong id="trackStatus"></strong></div>
+                  <div><span class="wl" id="trkLblTeam">Assigned team</span><strong id="trackResource">-</strong></div>
                 </div>
                 <div class="tide-stepper" id="trackStepper">
                   <div class="stepper-step" data-step="PENDING"><span class="stepper-dot"></span><span>Received</span></div>
@@ -490,8 +496,11 @@
                   <div class="stepper-step" data-step="COMPLETED"><span class="stepper-dot"></span><span>Completed</span></div>
                 </div>
                 <div class="muted small" id="trackNote"></div>
-                <div style="margin-top:10px;display:none" id="trackMapWrap">
-                  <a class="loc-pill-btn" id="trackMapLink" href="#" target="_blank" rel="noreferrer">Open pinned GPS location ↗</a>
+                <div class="form-actions" style="margin-top:12px;">
+                  <button class="tide-btn secondary small" id="viewTrackerPassBtn" type="button">View Rescue Pass</button>
+                  <span id="trackMapWrap" style="display:none">
+                    <a class="loc-pill-btn" id="trackMapLink" href="#" target="_blank" rel="noreferrer">Open pinned GPS location ↗</a>
+                  </span>
                 </div>
               </div>
             </div>
@@ -512,6 +521,7 @@
               <button class="tide-btn secondary small" id="toggleNetworkBtn" type="button">Go Offline</button>
               <button class="tide-btn ghost small" id="syncBtn" type="button">Sync Outbox</button>
               <button class="tide-btn ghost small" id="exportCsvBtn" type="button">Export CSV</button>
+              <button class="tide-btn primary small" id="generateSitrepBtn" type="button">Generate SITREP</button>
             </div>
           </div>
 
@@ -588,9 +598,13 @@
                 <text class="map-zone-label" x="348" y="219">Sector D</text>
                 <text class="map-risk-label" data-risk-area="Sector A" x="34" y="64">Low-lying demo area</text>
                 <text class="map-risk-label" data-risk-area="Sector D" x="348" y="238">Low-lying demo area</text>
+                <g id="mapRoadLayer" aria-label="Flood-aware road network and shortest Dijkstra route"></g>
                 <g id="mapRequestPins" aria-label="Request pins"></g>
                 <g id="mapResourcePins" aria-label="Resource pins"></g>
               </svg>
+            </div>
+            <div class="route-banner" id="routeTelemetryBanner" role="status" aria-live="polite">
+              Select a ticket or adjust Flood Level to calculate Dijkstra safest dispatch path via <code>RoadGraph</code>.
             </div>
             <div class="map-legend" aria-label="Map legend">
               <span><i class="map-legend-pin critical"></i>Critical request</span>
@@ -598,6 +612,8 @@
               <span><i class="map-legend-pin normal"></i>Other pending request</span>
               <span><i class="map-legend-pin resource"></i>Active / available resource</span>
               <span><i class="map-legend-zone"></i>Low-lying demo zone</span>
+              <span><i class="map-legend-route"></i>Dijkstra safe path</span>
+              <span><i class="map-legend-blocked"></i>Flooded road</span>
             </div>
             <p class="muted small">Pins show records in this demo database only. Zone positions are illustrative, not real-world coordinates.</p>
           </div>
@@ -665,7 +681,7 @@
               <div class="panel-head"><h3 class="panel-title">Donations (Food Boxes)</h3><span class="muted small">claim via API</span></div>
               <div class="table-wrap">
                 <table class="ledger-table">
-                  <thead><tr><th>Donation</th><th>Donor</th><th>Category</th><th>Remaining</th><th>Action</th></tr></thead>
+                  <thead><tr><th>Donation</th><th>Donor</th><th>Category</th><th>Remaining</th><th>Expiry / Cold-Chain</th><th>Action</th></tr></thead>
                   <tbody id="donationsTable"></tbody>
                 </table>
               </div>
@@ -673,10 +689,9 @@
             <div class="paper-card">
               <div class="panel-head"><h3 class="panel-title">Relief Notes</h3></div>
               <ul class="reason-list" id="reliefNotes">
-                <li>Claims use a per-donation lock + atomic SQL condition (<code>remaining_boxes >= ?</code>).</li>
+                <li>Claims use a per-donation lock + expiry guard + atomic SQL condition (<code>remaining_boxes >= ?</code>).</li>
+                <li>Batches are prioritized automatically by <code>ExpiryService</code>: expiring-soon first, expired disabled (<code>409 Conflict</code>).</li>
                 <li>Two charities cannot over-claim the same boxes (stress-tested in JUnit).</li>
-                <li>Expiry logic exists in backend service (<code>ExpiryService</code>).</li>
-                <li>For exhibition: show one claim, then simulate concurrent claims in tests.</li>
               </ul>
             </div>
           </div>
@@ -933,7 +948,20 @@
     </div>
   </div>
 
+  <div class="print-modal-backdrop" id="printModalBackdrop" hidden role="dialog" aria-modal="true" aria-labelledby="printModalTitle">
+    <div class="print-modal-sheet" id="printSheet">
+      <div class="print-modal-actions no-print">
+        <strong id="printModalTitle" style="color:var(--gold)">Document Preview</strong>
+        <div class="form-actions">
+          <button type="button" class="tide-btn primary small" id="printSheetBtn">Print / Save as PDF</button>
+          <button type="button" class="tide-btn ghost small" id="closePrintModalBtn">Close</button>
+        </div>
+      </div>
+      <div class="print-sheet-body" id="printSheetBody"></div>
+    </div>
+  </div>
   <div class="toast-wrap" id="toastWrap" aria-live="polite" aria-atomic="true"></div>
+  <script src="/features.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

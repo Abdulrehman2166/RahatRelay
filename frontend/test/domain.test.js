@@ -10,6 +10,8 @@ import {
   priorityBand,
   scoreTriage
 } from "../src/domain.js";
+import { buildRescuePassPayload, encodeQrMatrix, renderQrSvgMarkup } from "../src/qr.js";
+import { matchVoiceCommand, parseVoiceTranscript } from "../src/voice.js";
 
 test("triage explains medical, vulnerable-household, urgent, and household factors", () => {
   const result = scoreTriage({
@@ -77,4 +79,56 @@ test("location picker helpers format GPS, infer sectors, and extract coordinates
   const merged = mergeGpsNotes("Water rising", 31.52037, 74.35874, 18);
   assert.equal(merged, "Water rising [GPS: 31.52037, 74.35874 ±18m]");
   assert.deepEqual(extractGpsCoords(merged), { lat: 31.52037, lng: 74.35874 });
+});
+
+test("voice transcript parser extracts sector, people, need, flags, and notes cleanly", () => {
+  const parsed = parseVoiceTranscript(
+    "We have six family members trapped in Sector B near the bridge, two children and an elderly grandmother need urgent medicine"
+  );
+  assert.equal(parsed.area, "Sector B");
+  assert.equal(parsed.householdSize, 6);
+  assert.equal(parsed.need, "MEDICAL");
+  assert.equal(parsed.medical, true);
+  assert.equal(parsed.children, true);
+  assert.equal(parsed.elderly, true);
+  assert.ok(parsed.notes.includes("six family members"));
+
+  const clamped = parseVoiceTranscript("There are 99 people needing food in Sector C");
+  assert.equal(clamped.area, "Sector C");
+  assert.equal(clamped.householdSize, 30);
+  assert.equal(clamped.need, "FOOD");
+});
+
+test("voice command matcher recognizes navigation, flood, surge, and ledger commands", () => {
+  assert.deepEqual(matchVoiceCommand("go to command").page, "command");
+  assert.equal(matchVoiceCommand("open dispatch").page, "command");
+  assert.equal(matchVoiceCommand("open relief").page, "relief");
+  assert.equal(matchVoiceCommand("run crisis surge").type, "RUN_SURGE");
+  assert.equal(matchVoiceCommand("verify ledger").type, "VERIFY_LEDGER");
+  assert.equal(matchVoiceCommand("flood level high").severity, "WARNING");
+  assert.equal(matchVoiceCommand("flood level normal").severity, "CALM");
+  assert.equal(matchVoiceCommand("random gibberish phrase").type, "UNKNOWN");
+});
+
+test("offline QR generator formats rescue pass payload and renders valid SVG matrix", () => {
+  const payload = buildRescuePassPayload({
+    id: "12345678-1234-4123-8123-1234567890ab",
+    area: "Sector A",
+    assignedResourceId: "BOAT-01",
+    householdSize: 6
+  });
+  assert.equal(payload, "RRPASS#12345678-1234-4123-8123-1234567890ab#Sector A#BOAT-01#6");
+
+  const matrix = encodeQrMatrix(payload);
+  assert.ok(matrix.length >= 29);
+  assert.equal(matrix.length, matrix[0].length);
+  // Top-left 7x7 finder outer border must be dark
+  assert.equal(matrix[0][0], true);
+  assert.equal(matrix[0][6], true);
+  assert.equal(matrix[6][0], true);
+
+  const svg = renderQrSvgMarkup(payload, 180);
+  assert.ok(svg.startsWith("<svg "));
+  assert.ok(svg.includes("<rect "));
+  assert.ok(svg.endsWith("</svg>"));
 });

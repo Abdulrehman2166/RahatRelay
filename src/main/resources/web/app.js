@@ -31,6 +31,10 @@
     outbox: loadOutbox(),
     online: true, // browser-side simulation toggle (server still reachable)
     severity: 'CALM',
+    manualSeverity: false,
+    lang: localStorage.getItem('rr_lang') === 'ur' ? 'ur' : 'en',
+    activeRoute: null,
+    selectedTicketId: null,
     lastTicketId: localStorage.getItem(lastTicketKey) || null,
     auth: { token: localStorage.getItem('rr_token') || '', username: '', role: '', permissions: [] },
   };
@@ -103,7 +107,9 @@
   // -------------------- Severity / theme --------------------
   const severityToGauge = { CALM: 0.28, WATCH: 0.50, WARNING: 0.72, EMERGENCY: 0.90 };
   const severityLabels = { CALM: 'Calm', WATCH: 'Watch', WARNING: 'Flood warning', EMERGENCY: 'Severe flooding' };
-  function setSeverity(sev) {
+  const severityToFloodLevel = { CALM: 0, WATCH: 1, WARNING: 2, EMERGENCY: 3 };
+  function setSeverity(sev, userInitiated = false) {
+    if (userInitiated) state.manualSeverity = true;
     state.severity = sev;
     document.body.setAttribute('data-severity', sev);
     $('severitySelect').value = sev;
@@ -117,8 +123,9 @@
     updateMapFlood(sev);
     $('heroFloodLevel').textContent = percent + '%';
     $('heroSeverity').textContent = severityLabels[sev] || severityLabels.CALM;
+    refreshCommandRoute();
   }
-  $('severitySelect').addEventListener('change', (e) => setSeverity(e.target.value));
+  $('severitySelect').addEventListener('change', (e) => setSeverity(e.target.value, true));
 
   // -------------------- Network simulation --------------------
   function renderNetwork() {
@@ -197,7 +204,8 @@
       state.audit = a.items || [];
       renderAll();
       $('lastUpdated').textContent = 'Updated ' + fmtTime(new Date());
-      setSeverity(autoSeverity());
+      if (!state.manualSeverity) setSeverity(autoSeverity());
+      else refreshCommandRoute();
       await refreshSurgeStatus();
     } catch (e) {
       console.error(e);
@@ -298,8 +306,14 @@
 
   function renderMyRequests() {
     const tbody = $('myRequestsTable');
+    const dict = (window.RahatFeatures?.CITIZEN_I18N?.[state.lang]) || null;
     const mine = [...state.requests].sort((a,b)=> new Date(b.createdAt)-new Date(a.createdAt)).slice(0, 8);
-    tbody.innerHTML = mine.map(r => '<tr><td class="mono" title="' + esc(r.id) + '">' + esc(shortId(r.id)) + '</td><td>' + esc(r.location) + '</td><td>' + esc(r.need) + '</td><td>' + scorePill(r.priorityScore) + '</td><td>' + statusStamp(r.status) + '</td></tr>').join('');
+    tbody.innerHTML = mine.map(r => {
+      const needTxt = dict?.needs?.[r.need] || r.need;
+      const statTxt = dict?.statuses?.[r.status] || statusLabel(r.status);
+      const cls = (statusPresentation[r.status] || { cls: 'pending' }).cls;
+      return '<tr><td class="mono" title="' + esc(r.id) + '">' + esc(shortId(r.id)) + '</td><td>' + esc(r.location) + '</td><td>' + esc(needTxt) + '</td><td>' + scorePill(r.priorityScore) + '</td><td><span class="stamp ' + cls + ' small">' + esc(statTxt) + '</span></td></tr>';
+    }).join('');
     $('myRequestsEmpty').classList.toggle('show', mine.length === 0);
   }
 
@@ -311,12 +325,24 @@
       .filter(r => filter === 'ALL' ? true : r.status === filter);
     $('adminRequestsTable').innerHTML = rows.map(r => {
       const explanation = Array.isArray(r.scoreBreakdown) ? r.scoreBreakdown.join(' · ') : '';
-      const actionCell = r.status === 'ASSIGNED'
+      const passBtn = r.status === 'ASSIGNED'
+        ? `<button class="tide-btn ghost small" type="button" data-pass="${esc(r.id)}" title="Open printable offline QR rescue pass">Rescue Pass</button>`
+        : '';
+      const completeBtn = r.status === 'ASSIGNED'
         ? `<button class="tide-btn ghost small" type="button" data-complete="${esc(r.id)}" ${canAssign ? '' : 'disabled title="Sign in as coordinator or admin to complete."'}>Complete</button>`
-        : '<span class="muted small">—</span>';
-      return '<tr><td title="' + esc(explanation) + '">' + scorePill(r.priorityScore) + '</td><td class="mono" title="' + esc(r.id) + '">' + esc(shortId(r.id)) + '</td><td>' + esc(r.area || '-') + '</td><td>' + esc(r.location) + '</td><td>' + esc(r.need) + '</td><td class="mono">' + esc(r.householdSize) + '</td><td>' + statusStamp(r.status) + '</td><td>' + actionCell + '</td></tr>';
+        : '';
+      const routeBtn = r.status === 'PENDING'
+        ? `<button class="tide-btn ghost small" type="button" data-route="${esc(r.id)}" title="Show Dijkstra route & select ticket">Route</button>`
+        : '';
+      const actionCell = `<div class="table-actions">${routeBtn}${passBtn}${completeBtn || (!routeBtn ? '<span class="muted small">—</span>' : '')}</div>`;
+      const selectedClass = state.selectedTicketId === r.id ? ' class="selected-row"' : '';
+      return `<tr${selectedClass}><td title="${esc(explanation)}">${scorePill(r.priorityScore)}</td><td class="mono" title="${esc(r.id)}"><button type="button" class="link-ticket-btn" data-select-ticket="${esc(r.id)}">${esc(shortId(r.id))}</button></td><td>${esc(r.area || '-')}</td><td>${esc(r.location)}</td><td>${esc(r.need)}</td><td class="mono">${esc(r.householdSize)}</td><td>${statusStamp(r.status)}</td><td>${actionCell}</td></tr>`;
     }).join('');
     qsa('[data-complete]').forEach(btn => btn.addEventListener('click', () => completeRequest(btn.dataset.complete)));
+    qsa('[data-pass]').forEach(btn => btn.addEventListener('click', () => openRescuePassById(btn.dataset.pass)));
+    qsa('[data-route], [data-select-ticket]').forEach(btn => {
+      btn.addEventListener('click', () => selectTicketForRoute(btn.dataset.route || btn.dataset.selectTicket));
+    });
     $('adminRequestsEmpty').classList.toggle('show', rows.length === 0);
   }
 
@@ -325,8 +351,13 @@
     const free = state.resources.filter(r => r.available);
     const reqSel = $('assignRequestSelect');
     const resSel = $('assignResourceSelect');
+    const prevReq = state.selectedTicketId || reqSel.value;
+    const prevRes = resSel.value;
     reqSel.innerHTML = pending.length ? pending.map(r => `<option value="${esc(r.id)}">${esc(shortId(r.id))} — ${esc(r.area)} — ${esc(r.need)} (${esc(r.priorityScore)})</option>`).join('') : '<option value="">No pending requests</option>';
-    resSel.innerHTML = free.length ? free.map(r => `<option value="${esc(r.id)}">${esc(r.id)} — ${esc(r.name)} (${esc(r.type)})</option>`).join('') : '<option value="">No available resources</option>';
+    resSel.innerHTML = free.length ? free.map(r => `<option value="${esc(r.id)}">${esc(r.id)} — ${esc(r.name)} (${esc(r.type)} · ${esc(r.area)})</option>`).join('') : '<option value="">No available resources</option>';
+    if (prevReq && pending.some(r => r.id === prevReq)) reqSel.value = prevReq;
+    if (prevRes && free.some(r => r.id === prevRes)) resSel.value = prevRes;
+    if (!state.selectedTicketId && reqSel.value) state.selectedTicketId = reqSel.value;
   }
 
   function renderResources() {
@@ -403,32 +434,147 @@
       resourceLayer.appendChild(marker);
     });
 
+    renderMapRoads();
     $('mapUpdatedAt').textContent = `Updated ${fmtTime(new Date())}`;
   }
 
-  function updateMapFlood(severity) {
-    const levels = { CALM: 0, WATCH: 1, WARNING: 2, EMERGENCY: 3 };
-    const level = levels[severity] || 0;
-    qsa('.map-zone[data-low-lying="true"]').forEach(zone => {
-      zone.classList.remove('flood-watch', 'flood-warning', 'flood-emergency');
-      if (level === 1) zone.classList.add('flood-watch');
-      if (level === 2) zone.classList.add('flood-warning');
-      if (level === 3) zone.classList.add('flood-emergency');
+  const SECTOR_HUBS = {
+    'Sector A': [162, 108],
+    'Sector B': [478, 108],
+    'Sector C': [162, 282],
+    'Sector D': [478, 282]
+  };
+
+  function canonicalMapSector(raw, fallback = 'Sector A') {
+    const m = String(raw || '').toUpperCase().match(/(?:SECTOR\s*)?([ABCD])\b/);
+    return m ? `Sector ${m[1]}` : fallback;
+  }
+
+  function selectTicketForRoute(ticketId) {
+    if (!ticketId) return;
+    state.selectedTicketId = ticketId;
+    if ($('assignRequestSelect') && [...$('assignRequestSelect').options].some(o => o.value === ticketId)) {
+      $('assignRequestSelect').value = ticketId;
+    }
+    renderCommandQueue();
+    refreshCommandRoute();
+  }
+
+  async function refreshCommandRoute() {
+    const banner = $('routeTelemetryBanner');
+    const targetReq = state.requests.find(r => r.id === (state.selectedTicketId || $('assignRequestSelect')?.value))
+      || state.requests.find(r => r.status === 'PENDING' || r.status === 'ASSIGNED');
+    const selectedRes = state.resources.find(r => r.id === ($('assignResourceSelect')?.value))
+      || state.resources.find(r => targetReq?.assignedResourceId && r.id === targetReq.assignedResourceId)
+      || state.resources.find(r => r.available && canonicalMapSector(r.area, '') !== canonicalMapSector(targetReq?.area, ''))
+      || state.resources[0];
+
+    const toSector = canonicalMapSector(targetReq?.area, 'Sector D');
+    const defaultFrom = toSector === 'Sector A' ? 'Sector B' : 'Sector A';
+    const fromSector = canonicalMapSector(selectedRes?.area, defaultFrom);
+    const floodLevel = severityToFloodLevel[state.severity] ?? 0;
+
+    try {
+      const plan = await api(`/api/routes/shortest?from=${encodeURIComponent(fromSector)}&to=${encodeURIComponent(toSector)}&floodLevel=${floodLevel}`);
+      state.activeRoute = plan;
+      renderMapRoads();
+      if (banner) {
+        if (plan.routeAvailable) {
+          const blockedCount = (plan.blockedRoads || []).length;
+          banner.className = 'route-banner valid';
+          banner.innerHTML = `<strong>Dijkstra route (${esc(fromSector)} → ${esc(toSector)}):</strong> ${esc(plan.path.join(' → '))} · Distance <code>${plan.distance}</code> · ${blockedCount} flooded road(s) avoided (Flood level ${floodLevel}).`;
+        } else {
+          banner.className = 'route-banner blocked';
+          banner.innerHTML = `<strong>Route alert:</strong> No passable road between <strong>${esc(fromSector)}</strong> and <strong>${esc(toSector)}</strong> at flood level ${floodLevel} — consider boat / helicopter dispatch.`;
+        }
+      }
+    } catch (err) {
+      if (banner) {
+        banner.className = 'route-banner';
+        banner.textContent = `Route planner ready (${fromSector} → ${toSector}).`;
+      }
+    }
+  }
+
+  function renderMapRoads() {
+    const roadLayer = $('mapRoadLayer');
+    if (!roadLayer) return;
+    roadLayer.replaceChildren();
+    const plan = state.activeRoute;
+    if (!plan || !Array.isArray(plan.roads)) return;
+    const svgNs = 'http://www.w3.org/2000/svg';
+
+    const activePairs = new Set();
+    if (plan.routeAvailable && Array.isArray(plan.path)) {
+      for (let i = 0; i < plan.path.length - 1; i++) {
+        activePairs.add(`${plan.path[i]}|${plan.path[i + 1]}`);
+        activePairs.add(`${plan.path[i + 1]}|${plan.path[i]}`);
+      }
+    }
+
+    plan.roads.forEach(road => {
+      const p1 = SECTOR_HUBS[road.from];
+      const p2 = SECTOR_HUBS[road.to];
+      if (!p1 || !p2) return;
+      const isActive = !road.blocked && activePairs.has(`${road.from}|${road.to}`);
+      const line = document.createElementNS(svgNs, 'line');
+      line.setAttribute('x1', p1[0]);
+      line.setAttribute('y1', p1[1]);
+      line.setAttribute('x2', p2[0]);
+      line.setAttribute('y2', p2[1]);
+      line.setAttribute('class', `map-road-edge ${road.blocked ? 'blocked' : isActive ? 'active' : 'passable'}`);
+      const title = document.createElementNS(svgNs, 'title');
+      title.textContent = `${road.name} (${road.from} ↔ ${road.to}, w=${road.weight}) — ${road.blocked ? 'FLOODED / BLOCKED' : 'Passable'}`;
+      line.appendChild(title);
+      roadLayer.appendChild(line);
+
+      if (road.blocked) {
+        const mx = (p1[0] + p2[0]) / 2;
+        const my = (p1[1] + p2[1]) / 2;
+        const badge = document.createElementNS(svgNs, 'g');
+        badge.setAttribute('transform', `translate(${mx} ${my})`);
+        badge.setAttribute('class', 'road-blocked-mark');
+        const c = document.createElementNS(svgNs, 'circle');
+        c.setAttribute('r', '9');
+        const t = document.createElementNS(svgNs, 'text');
+        t.setAttribute('y', '3.5');
+        t.textContent = '✕';
+        badge.append(c, t);
+        roadLayer.appendChild(badge);
+      }
     });
-    qsa('.map-risk-label').forEach(label => label.classList.toggle('active', level > 0));
   }
 
   function renderDonations() {
     const canClaim = isSignedIn() && hasPerm('donations.claim');
-    $('donationsTable').innerHTML = state.donations.map(d => `
-      <tr>
-        <td class="mono">${esc(d.id)}</td>
-        <td>${esc(d.donorName)}</td>
-        <td>${esc(d.category)}</td>
-        <td class="mono">${esc(d.remainingBoxes)}</td>
-        <td><button class="tide-btn ghost small" data-claim="${esc(d.id)}" ${!canClaim || Number(d.remainingBoxes)<5?'disabled':''} title="${!canClaim?'Sign in as coordinator or admin to claim supplies.':Number(d.remainingBoxes)<5?'At least 5 boxes must remain to claim.':''}">Claim 5</button></td>
-      </tr>
-    `).join('');
+    const sorted = [...state.donations];
+    $('donationsTable').innerHTML = sorted.map(d => {
+      const expStatus = d.expiryStatus || 'OK';
+      const expLabel = d.remainingLabel || fmtTime(d.expiresAt);
+      const isExpired = expStatus === 'EXPIRED';
+      const expTone = expStatus === 'EXPIRING_SOON' ? 'soon' : isExpired ? 'expired' : 'ok';
+      const badgeTitle = expStatus === 'EXPIRING_SOON'
+        ? 'EXPIRING SOON'
+        : isExpired ? 'EXPIRED' : 'FRESH';
+      const disabled = !canClaim || Number(d.remainingBoxes) < 5 || isExpired;
+      const disabledHint = isExpired
+        ? 'Expired batch — cannot be claimed (server rejects with 409 Conflict).'
+        : !canClaim
+          ? 'Sign in as coordinator or admin to claim supplies.'
+          : Number(d.remainingBoxes) < 5
+            ? 'At least 5 boxes must remain to claim.'
+            : 'Claim 5 boxes safely.';
+      return `
+        <tr class="${isExpired ? 'row-expired' : expStatus === 'EXPIRING_SOON' ? 'row-expiring' : ''}">
+          <td class="mono">${esc(d.id)}</td>
+          <td>${esc(d.donorName)}</td>
+          <td>${esc(d.category)}</td>
+          <td class="mono">${esc(d.remainingBoxes)} / ${esc(d.totalBoxes || d.remainingBoxes)}</td>
+          <td><span class="expiry-pill ${expTone}">${esc(badgeTitle)} · ${esc(expLabel)}</span></td>
+          <td><button class="tide-btn ghost small" data-claim="${esc(d.id)}" ${disabled ? 'disabled' : ''} title="${esc(disabledHint)}">${isExpired ? 'Expired' : 'Claim 5'}</button></td>
+        </tr>
+      `;
+    }).join('');
     qsa('[data-claim]').forEach(btn => btn.addEventListener('click', () => claimDonation(btn.dataset.claim)));
   }
 
@@ -458,25 +604,27 @@
     $('trackerBody').style.display = 'block';
     $('trackId').textContent = r.id;
     $('trackLocation').textContent = r.location;
-    $('trackNeed').textContent = r.need;
+    const dict = window.RahatFeatures?.CITIZEN_I18N?.[state.lang];
+    $('trackNeed').textContent = dict?.needs?.[r.need] || r.need;
     $('trackPriority').textContent = `${r.priorityScore} (${priorityLabel(Number(r.priorityScore||0)).text})`;
-    $('trackStatus').textContent = statusLabel(r.status);
+    $('trackStatus').textContent = dict?.statuses?.[r.status] || statusLabel(r.status);
     if ($('trackResource')) $('trackResource').textContent = r.assignedResourceId || '-';
     const stamp = $('trackStamp');
-    stamp.textContent = statusLabel(r.status);
+    stamp.textContent = dict?.statuses?.[r.status] || statusLabel(r.status);
     const presentation = statusPresentation[r.status];
     stamp.className = 'stamp ' + (presentation ? presentation.cls : 'pending');
     $('trackNote').textContent = r.notes ? ('Note: ' + r.notes) : 'No additional notes.';
     const gpsCoords = extractGpsCoords(`${r.location || ''} ${r.notes || ''}`);
     if ($('trackMapWrap') && $('trackMapLink')) {
       if (gpsCoords) {
-        $('trackMapWrap').style.display = 'block';
+        $('trackMapWrap').style.display = 'inline-flex';
         $('trackMapLink').href = `https://www.openstreetmap.org/?mlat=${gpsCoords.lat}&mlon=${gpsCoords.lng}#map=16/${gpsCoords.lat}/${gpsCoords.lng}`;
         $('trackMapLink').textContent = `Open pinned GPS (${gpsCoords.lat.toFixed(4)}, ${gpsCoords.lng.toFixed(4)}) ↗`;
       } else {
         $('trackMapWrap').style.display = 'none';
       }
     }
+    if ($('viewTrackerPassBtn')) $('viewTrackerPassBtn').dataset.ticketId = r.id;
     // stepper
     const order = ['PENDING','ASSIGNED','ENROUTE','COMPLETED'];
     const terminalClosed = r.status === 'EXPIRED' || r.status === 'REJECTED';
@@ -485,7 +633,21 @@
     qsa('.stepper-step', $('trackStepper')).forEach((el, i) => {
       el.classList.toggle('done', !terminalClosed && i < idx);
       el.classList.toggle('current', !terminalClosed && i === idx);
+      const labelSpan = el.querySelector('span:last-child');
+      if (labelSpan && dict?.steps?.[i]) labelSpan.textContent = dict.steps[i];
     });
+  }
+
+  function updateMapFlood(severity) {
+    const levels = { CALM: 0, WATCH: 1, WARNING: 2, EMERGENCY: 3 };
+    const level = levels[severity] || 0;
+    qsa('.map-zone[data-low-lying="true"]').forEach(zone => {
+      zone.classList.remove('flood-watch', 'flood-warning', 'flood-emergency');
+      if (level === 1) zone.classList.add('flood-watch');
+      if (level === 2) zone.classList.add('flood-warning');
+      if (level === 3) zone.classList.add('flood-emergency');
+    });
+    qsa('.map-risk-label').forEach(label => label.classList.toggle('active', level > 0));
   }
 
   function renderAll() {
@@ -1128,6 +1290,11 @@
       $('verifyLedgerBtn').disabled = !canVerify;
       $('verifyLedgerBtn').title = canVerify ? '' : 'Sign in as coordinator/admin to verify the ledger.';
     }
+    if ($('generateSitrepBtn')) {
+      const canSitrep = canAssign || canVerify;
+      $('generateSitrepBtn').disabled = !canSitrep;
+      $('generateSitrepBtn').title = canSitrep ? 'Generate printable SITREP report' : 'Sign in as coordinator or admin to generate a SITREP.';
+    }
     if ($('coordinatorInput')) {
       $('coordinatorInput').value = signedIn ? `${state.auth.username} (${state.auth.role})` : 'Not signed in';
     }
@@ -1384,7 +1551,10 @@
     const nextOpen = typeof forceOpen === 'boolean' ? forceOpen : drawer.style.display === 'none';
     drawer.style.display = nextOpen ? 'grid' : 'none';
     toggleBtn.setAttribute('aria-expanded', String(nextOpen));
-    toggleBtn.innerHTML = nextOpen ? '<span aria-hidden="true">◎</span> Close location' : '<span aria-hidden="true">◎</span> Open location';
+    const dict = window.RahatFeatures?.CITIZEN_I18N?.[state.lang];
+    toggleBtn.innerHTML = nextOpen
+      ? `<span aria-hidden="true">◎</span> ${esc(dict?.closeLocation || 'Close location')}`
+      : `<span aria-hidden="true">◎</span> ${esc(dict?.openLocation || 'Open location')}`;
     if (nextOpen) renderLocationPresets();
   }
 
@@ -1395,7 +1565,10 @@
       btn.disabled = busy;
     });
     if ($('useCurrentLocationBtn')) {
-      $('useCurrentLocationBtn').innerHTML = busy ? '<span aria-hidden="true">⌖</span> Detecting location…' : '<span aria-hidden="true">⌖</span> Use current location';
+      const dict = window.RahatFeatures?.CITIZEN_I18N?.[state.lang];
+      $('useCurrentLocationBtn').innerHTML = busy
+        ? '<span aria-hidden="true">⌖</span> Detecting location…'
+        : `<span aria-hidden="true">⌖</span> ${esc(dict?.useCurrentLoc || 'Use current location')}`;
     }
     if ($('drawerDetectGpsBtn')) {
       $('drawerDetectGpsBtn').textContent = busy ? 'Finding GPS…' : (detectedGpsRecord ? 'Refresh current location' : 'Select current location');
@@ -1507,6 +1680,363 @@
     }
   }
 
+  // -------------------- Voice Control, EN/UR Accessibility, SITREP & Offline QR Pass --------------------
+  let activeVoiceRecognition = null;
+  let activeVoiceMode = null;
+
+  function applyLanguage(langCode) {
+    const code = langCode === 'ur' ? 'ur' : 'en';
+    state.lang = code;
+    try { localStorage.setItem('rr_lang', code); } catch {}
+    const dict = window.RahatFeatures?.CITIZEN_I18N?.[code];
+    if (!dict) return;
+
+    if ($('langToggleBtn')) $('langToggleBtn').textContent = dict.toggleLabel;
+    ['page-resident', 'page-tracker'].forEach(pid => {
+      const sec = $(pid);
+      if (!sec) return;
+      sec.setAttribute('dir', dict.dir);
+      sec.classList.toggle('citizen-rtl', code === 'ur');
+    });
+
+    const map = {
+      resEyebrow: dict.residentEyebrow,
+      resTitle: dict.residentTitle,
+      resDesc: dict.residentDesc,
+      resFormHeading: dict.formHeading,
+      draftStatus: dict.savedOffline,
+      resWhereLabel: dict.whereLabel,
+      resPeopleLabel: dict.peopleLabel,
+      resAreaLabel: dict.areaLabel,
+      resNeedLabel: dict.needLabel,
+      resExtraLegend: dict.extraHelpLegend,
+      resMedicalLabel: dict.medicalCheck,
+      resChildrenLabel: dict.childrenCheck,
+      resElderlyLabel: dict.elderlyCheck,
+      resNotesLabel: dict.notesLabel,
+      clearFormBtn: dict.clearBtn,
+      submitRequestBtn: dict.sendBtn,
+      resMyTicketsTitle: dict.myTicketsHeading,
+      refreshStatusBtn: dict.refreshBtn,
+      resEmptyCopy: dict.emptyTickets,
+      resColLoc: dict.locationCol,
+      resColNeed: dict.needCol,
+      resColPri: dict.priorityCol,
+      resColStat: dict.statusCol,
+      trkEyebrow: dict.trackerEyebrow,
+      trkTitle: dict.trackerTitle,
+      trkDesc: dict.trackerDesc,
+      trkEmptyTitle: dict.trackerEmptyTitle,
+      trkEmptyCopy: dict.trackerEmptyCopy,
+      trkRequestHelpBtn: dict.requestHelpCta,
+      trkTicketLabel: dict.ticketLabel,
+      trkLblLoc: dict.locationCol,
+      trkLblNeed: dict.needCol,
+      trkLblPri: dict.priorityCol,
+      trkLblStat: dict.statusCol,
+      trkLblTeam: dict.assignedTeamCol,
+      viewTrackerPassBtn: dict.viewPassBtn
+    };
+    Object.entries(map).forEach(([id, txt]) => {
+      if ($(id) && txt) $(id).textContent = txt;
+    });
+    if ($('locationInput')) $('locationInput').placeholder = dict.wherePlaceholder;
+    if ($('notesInput')) $('notesInput').placeholder = dict.notesPlaceholder;
+    if ($('useCurrentLocationBtn')) $('useCurrentLocationBtn').innerHTML = `<span aria-hidden="true">⌖</span> ${esc(dict.useCurrentLoc)}`;
+    if ($('openLocationPickerBtn')) {
+      const open = $('locationPickerDrawer')?.style.display !== 'none';
+      $('openLocationPickerBtn').innerHTML = `<span aria-hidden="true">◎</span> ${esc(open ? dict.closeLocation : dict.openLocation)}`;
+    }
+    if ($('voiceIntakeBtn')) {
+      const busy = activeVoiceMode === 'intake';
+      $('voiceIntakeBtn').innerHTML = `<span aria-hidden="true">🎙</span> ${esc(busy ? dict.listeningBtn : dict.speakBtn)}`;
+    }
+    qsa('#needInput option').forEach(opt => {
+      if (dict.needs?.[opt.value]) opt.textContent = dict.needs[opt.value];
+    });
+    renderMyRequests();
+    renderTracker();
+  }
+
+  function applyParsedVoiceToForm(transcript) {
+    const parser = window.RahatFeatures?.parseVoiceTranscript;
+    if (!parser) return;
+    const parsed = parser(transcript);
+    if (parsed.area && $('areaInput')) $('areaInput').value = parsed.area;
+    if (parsed.householdSize && $('householdInput')) $('householdInput').value = parsed.householdSize;
+    if (parsed.need && $('needInput')) $('needInput').value = parsed.need;
+    if ($('medicalInput')) $('medicalInput').checked = Boolean(parsed.medical);
+    if ($('childrenInput')) $('childrenInput').checked = Boolean(parsed.children);
+    if ($('elderlyInput')) $('elderlyInput').checked = Boolean(parsed.elderly);
+    if ($('notesInput')) $('notesInput').value = parsed.notes;
+    if ($('locationInput') && !$('locationInput').value.trim() && parsed.locationHint) {
+      $('locationInput').value = parsed.locationHint;
+    }
+    previewPriority();
+    const banner = $('voiceIntakeStatus');
+    if (banner) {
+      banner.hidden = false;
+      banner.className = 'voice-transcript-banner active';
+      banner.innerHTML = `<strong>Voice filled:</strong> "${esc(parsed.notes)}" · <span>Review fields above and press Send request.</span>`;
+    }
+    toast('Voice request parsed into form — review before submitting.', 'success');
+  }
+
+  async function executeVoiceCommand(transcript) {
+    const matcher = window.RahatFeatures?.matchVoiceCommand;
+    if (!matcher) return;
+    const cmd = matcher(transcript);
+    if (cmd.type === 'NAVIGATE') {
+      showPage(cmd.page);
+      toast(`Voice command: ${cmd.label}`, 'success');
+      return;
+    }
+    if (cmd.type === 'SET_FLOOD') {
+      setSeverity(cmd.severity, true);
+      toast(`Voice command: ${cmd.label}`, 'success');
+      return;
+    }
+    if (cmd.type === 'RUN_SURGE') {
+      if (!isSignedIn() || !hasPerm('demo.surge')) {
+        showPage('account');
+        toast('Voice blocked by RBAC: sign in as coordinator/admin to run crisis surge.', 'warn');
+        return;
+      }
+      showPage('command');
+      await runCrisisSurge();
+      return;
+    }
+    if (cmd.type === 'VERIFY_LEDGER') {
+      showPage('logbook');
+      if (!isSignedIn() || !hasPerm('audit.verify')) {
+        toast('Voice opened Logbook. Sign in with audit.verify permission to run verification.', 'warn');
+        return;
+      }
+      await verifyLedger();
+      return;
+    }
+    if (cmd.type === 'GENERATE_SITREP') {
+      await openSitrepModal();
+      return;
+    }
+    toast(`Voice command not recognized: "${cmd.raw}"`, 'warn');
+  }
+
+  function stopActiveVoice() {
+    if (activeVoiceRecognition) {
+      try { activeVoiceRecognition.stop(); } catch {}
+      activeVoiceRecognition = null;
+    }
+    activeVoiceMode = null;
+    if ($('voiceCmdBtn')) {
+      $('voiceCmdBtn').setAttribute('aria-pressed', 'false');
+      $('voiceCmdBtn').classList.remove('voice-listening');
+      $('voiceCmdBtn').innerHTML = '<span aria-hidden="true">🎙</span> Voice Cmd';
+    }
+    if ($('voiceIntakeBtn')) {
+      const dict = window.RahatFeatures?.CITIZEN_I18N?.[state.lang];
+      $('voiceIntakeBtn').setAttribute('aria-pressed', 'false');
+      $('voiceIntakeBtn').classList.remove('voice-listening');
+      $('voiceIntakeBtn').innerHTML = `<span aria-hidden="true">🎙</span> ${esc(dict?.speakBtn || 'Speak Your Request')}`;
+    }
+  }
+
+  function startSpeechCapture(mode) {
+    if (activeVoiceMode === mode) { stopActiveVoice(); return; }
+    stopActiveVoice();
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      if (mode === 'intake' && $('voiceIntakeStatus')) {
+        $('voiceIntakeStatus').hidden = false;
+        $('voiceIntakeStatus').className = 'voice-transcript-banner warn';
+        $('voiceIntakeStatus').textContent = 'Browser SpeechRecognition is unavailable here (use Chrome/Edge) — you can still type or use GPS location.';
+      }
+      toast('Speech recognition is not supported by this browser.', 'warn');
+      return;
+    }
+    const rec = new SpeechRec();
+    rec.lang = 'en-US';
+    rec.interimResults = true;
+    rec.maxAlternatives = 1;
+    activeVoiceRecognition = rec;
+    activeVoiceMode = mode;
+
+    if (mode === 'command' && $('voiceCmdBtn')) {
+      $('voiceCmdBtn').setAttribute('aria-pressed', 'true');
+      $('voiceCmdBtn').classList.add('voice-listening');
+      $('voiceCmdBtn').innerHTML = '<span aria-hidden="true">◉</span> Listening…';
+    }
+    if (mode === 'intake' && $('voiceIntakeBtn')) {
+      const dict = window.RahatFeatures?.CITIZEN_I18N?.[state.lang];
+      $('voiceIntakeBtn').setAttribute('aria-pressed', 'true');
+      $('voiceIntakeBtn').classList.add('voice-listening');
+      $('voiceIntakeBtn').innerHTML = `<span aria-hidden="true">◉</span> ${esc(dict?.listeningBtn || 'Listening…')}`;
+      if ($('voiceIntakeStatus')) {
+        $('voiceIntakeStatus').hidden = false;
+        $('voiceIntakeStatus').className = 'voice-transcript-banner active';
+        $('voiceIntakeStatus').textContent = 'Speak clearly: e.g. "6 people trapped in Sector B, children and urgent medicine"';
+      }
+    }
+
+    let finalTranscript = '';
+    rec.onresult = (event) => {
+      let interim = '';
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const chunk = event.results[i][0].transcript;
+        if (event.results[i].isFinal) finalTranscript += ' ' + chunk;
+        else interim += ' ' + chunk;
+      }
+      const previewText = (finalTranscript + ' ' + interim).trim();
+      if (mode === 'intake' && $('voiceIntakeStatus') && previewText) {
+        $('voiceIntakeStatus').textContent = `Heard: "${previewText}"`;
+      }
+      if (finalTranscript.trim()) {
+        if (mode === 'intake') applyParsedVoiceToForm(finalTranscript.trim());
+        else executeVoiceCommand(finalTranscript.trim());
+      }
+    };
+    rec.onerror = (ev) => {
+      if (ev?.error && ev.error !== 'no-speech' && ev.error !== 'aborted') {
+        toast('Voice capture notice: ' + ev.error, 'warn');
+      }
+      stopActiveVoice();
+    };
+    rec.onend = () => stopActiveVoice();
+    try {
+      rec.start();
+    } catch (err) {
+      stopActiveVoice();
+      toast('Could not start microphone: ' + (err.message || 'denied'), 'warn');
+    }
+  }
+
+  function showPrintModal(title, htmlBody) {
+    const backdrop = $('printModalBackdrop');
+    if (!backdrop) return;
+    $('printModalTitle').textContent = title;
+    $('printSheetBody').innerHTML = htmlBody;
+    backdrop.hidden = false;
+    document.body.classList.add('has-print-modal');
+  }
+
+  function closePrintModal() {
+    if ($('printModalBackdrop')) $('printModalBackdrop').hidden = true;
+    document.body.classList.remove('has-print-modal');
+  }
+
+  async function openSitrepModal() {
+    if (!isSignedIn() || (!hasPerm('requests.assign') && !hasPerm('audit.verify'))) {
+      showPage('account');
+      toast('Sign in as coordinator or admin to generate a SITREP.', 'warn');
+      return;
+    }
+    let auditVerify = { valid: null, totalRecords: state.audit.length, message: 'Not checked' };
+    try { auditVerify = await api('/api/audit/verify'); } catch (e) { auditVerify.message = e.message; }
+    let surge = { slaAlerts: 0, message: 'None active' };
+    if (hasPerm('demo.surge')) {
+      try { surge = await api('/api/demo/surge/status'); } catch {}
+    }
+
+    const total = state.requests.length;
+    const pending = state.requests.filter(r => r.status === 'PENDING' || r.status === 'QUEUED_OFFLINE').length;
+    const assigned = state.requests.filter(r => r.status === 'ASSIGNED').length;
+    const completed = state.requests.filter(r => r.status === 'COMPLETED').length;
+    const critical = state.requests.filter(r => Number(r.priorityScore || 0) >= 80 && r.status !== 'COMPLETED').length;
+
+    const freeUnits = state.resources.filter(r => r.available).length;
+    const totalBoxes = state.donations.reduce((s, d) => s + Number(d.remainingBoxes || 0), 0);
+    const soonBoxes = state.donations.filter(d => d.expiryStatus === 'EXPIRING_SOON').reduce((s, d) => s + Number(d.remainingBoxes || 0), 0);
+    const expiredCount = state.donations.filter(d => d.expiryStatus === 'EXPIRED').length;
+
+    const sectorRows = ['Sector A', 'Sector B', 'Sector C', 'Sector D'].map(sec => {
+      const list = state.requests.filter(r => String(r.area || '').toLowerCase().includes(sec.toLowerCase()));
+      const p = list.filter(r => r.status === 'PENDING' || r.status === 'QUEUED_OFFLINE').length;
+      const a = list.filter(r => r.status === 'ASSIGNED').length;
+      return `<tr><td><strong>${sec}</strong></td><td>${p}</td><td>${a}</td><td>${list.length}</td></tr>`;
+    }).join('');
+
+    const html = `
+      <div class="sitrep-doc">
+        <header class="sitrep-header">
+          <div>
+            <p class="sitrep-kicker">RAHATRELAY EMERGENCY OPERATIONS SITREP</p>
+            <h2>Flood Response Situation Report</h2>
+            <p class="sitrep-meta">Generated: ${esc(new Date().toLocaleString())} (${esc(nowIso())}) · Org: Demo Org / Demo District · Prepared by: <strong>${esc(authDisplay())}</strong></p>
+          </div>
+          <div class="sitrep-flood-badge">Flood Alert: <strong>${esc(severityLabels[state.severity] || 'Calm')}</strong></div>
+        </header>
+        <section class="sitrep-kpis">
+          <div><span>Total Tickets</span><strong>${total}</strong></div>
+          <div><span>Pending / Queued</span><strong>${pending}</strong></div>
+          <div><span>Assigned</span><strong>${assigned}</strong></div>
+          <div><span>Completed</span><strong>${completed}</strong></div>
+          <div><span>Critical (≥80)</span><strong>${critical}</strong></div>
+        </section>
+        <div class="sitrep-two-col">
+          <section>
+            <h3>Sector Demand Breakdown</h3>
+            <table class="sitrep-table">
+              <thead><tr><th>Sector</th><th>Pending</th><th>Assigned</th><th>Total</th></tr></thead>
+              <tbody>${sectorRows}</tbody>
+            </table>
+          </section>
+          <section>
+            <h3>Fleet &amp; Relief Readiness</h3>
+            <table class="sitrep-table">
+              <tbody>
+                <tr><td>Units Available / Total</td><td><strong>${freeUnits} / ${state.resources.length}</strong></td></tr>
+                <tr><td>Edible Boxes Remaining</td><td><strong>${totalBoxes} boxes</strong></td></tr>
+                <tr><td>Expiring Soon (≤ 2h)</td><td><strong>${soonBoxes} boxes</strong></td></tr>
+                <tr><td>Expired Batches Locked</td><td><strong>${expiredCount} batch(es)</strong></td></tr>
+              </tbody>
+            </table>
+          </section>
+        </div>
+        <section class="sitrep-integrity">
+          <h3>SHA-256 Audit Ledger &amp; SLA Status</h3>
+          <p><strong>Audit Chain:</strong> ${auditVerify.valid ? 'VERIFIED INTACT' : 'ATTENTION NEEDED'} — ${esc(auditVerify.message)} (${esc(auditVerify.totalRecords)} records)</p>
+          <p><strong>SLA Escalations:</strong> ${esc(surge.slaAlerts || 0)} active alert(s) — ${esc(surge.message || '')}</p>
+        </section>
+      </div>
+    `;
+    showPrintModal('RahatRelay Situation Report (SITREP)', html);
+  }
+
+  function authDisplay() {
+    return state.auth.username ? `${state.auth.username} (${state.auth.role})` : 'Guest';
+  }
+
+  function openRescuePassById(ticketId) {
+    const ticket = state.requests.find(r => r.id === ticketId) || state.requests[0];
+    if (!ticket) { toast('Select or create a request first.', 'warn'); return; }
+    const payload = window.RahatFeatures.buildRescuePassPayload(ticket);
+    const qrSvg = window.RahatFeatures.renderQrSvgMarkup(payload, 196);
+    const gps = extractGpsCoords(`${ticket.location || ''} ${ticket.notes || ''}`);
+    const html = `
+      <div class="rescue-pass-card">
+        <div class="pass-info">
+          <p class="sitrep-kicker">RAHATRELAY OFFLINE FIELD WAYBILL</p>
+          <h2>Rescue Dispatch Pass</h2>
+          <div class="pass-grid">
+            <div><span>Ticket ID</span><strong class="mono">${esc(ticket.id)}</strong></div>
+            <div><span>Sector / Area</span><strong>${esc(ticket.area || '—')}</strong></div>
+            <div><span>Location / Landmark</span><strong>${esc(ticket.location)}</strong></div>
+            <div><span>Assigned Unit</span><strong>${esc(ticket.assignedResourceId || 'PENDING ASSIGNMENT')}</strong></div>
+            <div><span>Household Size</span><strong>${esc(ticket.householdSize)} people</strong></div>
+            <div><span>Need &amp; Status</span><strong>${esc(ticket.need)} · ${esc(statusLabel(ticket.status))}</strong></div>
+          </div>
+          ${gps ? `<p class="sitrep-meta">Pinned GPS: <code>${gps.lat.toFixed(5)}, ${gps.lng.toFixed(5)}</code></p>` : ''}
+        </div>
+        <div class="pass-qr-box">
+          ${qrSvg}
+          <code class="pass-payload">${esc(payload)}</code>
+          <span class="sitrep-meta">Scan offline to verify field relief handoff</span>
+        </div>
+      </div>
+    `;
+    showPrintModal('Printable Rescue Waybill (QR Pass)', html);
+  }
+
   function resetLocationPickerState() {
     detectedGpsRecord = null;
     if ($('gpsStatusChip')) $('gpsStatusChip').style.display = 'none';
@@ -1517,12 +2047,33 @@
   // -------------------- Wiring / Init --------------------
   function bindEvents() {
     initLocationPicker();
+    if ($('langToggleBtn')) $('langToggleBtn').addEventListener('click', () => applyLanguage(state.lang === 'ur' ? 'en' : 'ur'));
+    if ($('voiceCmdBtn')) $('voiceCmdBtn').addEventListener('click', () => startSpeechCapture('command'));
+    if ($('voiceIntakeBtn')) $('voiceIntakeBtn').addEventListener('click', () => startSpeechCapture('intake'));
+    if ($('generateSitrepBtn')) $('generateSitrepBtn').addEventListener('click', openSitrepModal);
+    if ($('viewTrackerPassBtn')) $('viewTrackerPassBtn').addEventListener('click', () => {
+      const id = $('viewTrackerPassBtn').dataset.ticketId || state.lastTicketId || (state.requests[0] && state.requests[0].id);
+      openRescuePassById(id);
+    });
+    if ($('closePrintModalBtn')) $('closePrintModalBtn').addEventListener('click', closePrintModal);
+    if ($('printModalBackdrop')) $('printModalBackdrop').addEventListener('click', (e) => {
+      if (e.target === $('printModalBackdrop')) closePrintModal();
+    });
+    if ($('printSheetBtn')) $('printSheetBtn').addEventListener('click', () => window.print());
+    if ($('assignRequestSelect')) $('assignRequestSelect').addEventListener('change', (e) => {
+      state.selectedTicketId = e.target.value;
+      renderCommandQueue();
+      refreshCommandRoute();
+    });
+    if ($('assignResourceSelect')) $('assignResourceSelect').addEventListener('change', refreshCommandRoute);
+
     $('requestForm').addEventListener('submit', submitRequest);
     $('clearFormBtn').addEventListener('click', () => {
       $('requestForm').reset();
       $('householdInput').value=4;
       $('formMessage').textContent='';
       $('formMessage').className='form-message';
+      if ($('voiceIntakeStatus')) $('voiceIntakeStatus').hidden = true;
       resetLocationPickerState();
       previewPriority();
     });
@@ -1566,6 +2117,7 @@
 
   async function init() {
     bindEvents();
+    applyLanguage(state.lang);
     showPage('home');
     renderNetwork();
     previewPriority();

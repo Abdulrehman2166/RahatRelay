@@ -57,4 +57,19 @@ class ExpiryServiceTest {
         assertEquals(RequestStatus.PENDING, requests.findById(freshId.toString()).orElseThrow().status());
         assertEquals(RequestStatus.ASSIGNED, requests.findById(assignedId.toString()).orElseThrow().status());
     }
+
+    @Test
+    void assessesAndSortsDonationsExpiringSoonFirst() {
+        Instant now = Instant.parse("2026-01-01T12:00:00Z");
+        Donation ok = new Donation("D-1", "A", "Food", 10, 10, now.minusSeconds(600), now.plusSeconds(5 * 3600));
+        Donation expired = new Donation("D-2", "B", "Milk", 10, 10, now.minusSeconds(3600), now.minusSeconds(120));
+        Donation soon = new Donation("D-3", "C", "Bread", 10, 10, now.minusSeconds(600), now.plusSeconds(45 * 60));
+
+        assertEquals(ExpiryService.ExpiryStatus.OK, ExpiryService.assess(ok, now).status());
+        assertEquals(ExpiryService.ExpiryStatus.EXPIRED, ExpiryService.assess(expired, now).status());
+        assertEquals(ExpiryService.ExpiryStatus.EXPIRING_SOON, ExpiryService.assess(soon, now).status());
+
+        var sorted = ExpiryService.sortDonationsByUrgency(java.util.List.of(ok, expired, soon), now);
+        assertEquals(java.util.List.of("D-3", "D-1", "D-2"), sorted.stream().map(Donation::id).toList());
+    }
 }

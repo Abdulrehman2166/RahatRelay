@@ -16,6 +16,10 @@ public class AuditService {
         this.clock = clock;
     }
 
+    public Clock clock() {
+        return clock;
+    }
+
     public void record(String actor, String action, String details) {
         repo.append(new AuditEvent(UUID.randomUUID(), clock.now(), actor, action, details));
     }

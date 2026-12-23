@@ -6,9 +6,11 @@ import {
   VALID_NEEDS,
   VALID_OTP_PURPOSES,
   VALID_RESOURCE_TYPES,
+  assessDonationExpiry,
   parseSmsPayload,
   recommendResource,
-  scoreTriage
+  scoreTriage,
+  shortestFloodRoute
 } from "./domain.js";
 import {
   AccountStateMachine,
@@ -68,8 +70,8 @@ function resourceRowToJson(row) {
   };
 }
 
-function donationRowToJson(row) {
-  return {
+function donationRowToJson(row, now = new Date()) {
+  const base = {
     id: row.id,
     donorName: row.donor_name,
     category: row.category,
@@ -77,6 +79,14 @@ function donationRowToJson(row) {
     remainingBoxes: Number(row.remaining_boxes),
     preparedAt: row.prepared_at,
     expiresAt: row.expires_at
+  };
+  const assessment = assessDonationExpiry(base, now);
+  return {
+    ...base,
+    expiryStatus: assessment.expiryStatus,
+    remainingSeconds: assessment.remainingSeconds,
+    remainingMinutes: assessment.remainingMinutes,
+    remainingLabel: assessment.remainingLabel
   };
 }
 
@@ -160,10 +170,24 @@ function normalizePhone(phone) {
   return normalized;
 }
 
-export async function handleApiRequest({ db, method, path, headers = {}, body = {} }) {
+export async function handleApiRequest({ db, method, path: rawPath, search = "", headers = {}, body = {} }) {
+  const [path, inlineSearch = ""] = String(rawPath || "/").split("?");
+  const queryString = search || (inlineSearch ? `?${inlineSearch}` : "");
+  const query = new URLSearchParams(queryString.startsWith("?") ? queryString.slice(1) : queryString);
   const upperMethod = String(method || "GET").toUpperCase();
   if (upperMethod === "OPTIONS") {
     return { status: 204, body: null };
+  }
+
+  // Flood-aware Dijkstra shortest route
+  if (path === "/api/routes/shortest") {
+    if (upperMethod !== "GET") return { status: 405, body: { ok: false, error: "Method not allowed" } };
+    try {
+      const plan = shortestFloodRoute(query.get("from") || "", query.get("to") || "", query.get("floodLevel") || "0");
+      return { status: 200, body: plan };
+    } catch (err) {
+      return { status: 400, body: { ok: false, error: err.message || "Invalid route parameters." } };
+    }
   }
 
   // Health
@@ -604,8 +628,16 @@ export async function handleApiRequest({ db, method, path, headers = {}, body = 
   // /api/donations
   if (path === "/api/donations") {
     if (upperMethod === "GET") {
+      const now = new Date();
       const rows = await db.queryAll("SELECT * FROM donations");
-      return { status: 200, body: { items: rows.map(donationRowToJson) } };
+      const items = rows.map((row) => donationRowToJson(row, now)).sort((a, b) => {
+        const rank = { EXPIRING_SOON: 0, OK: 1, EXPIRED: 2 };
+        const diff = (rank[a.expiryStatus] ?? 9) - (rank[b.expiryStatus] ?? 9);
+        if (diff !== 0) return diff;
+        const expDiff = new Date(a.expiresAt) - new Date(b.expiresAt);
+        return expDiff !== 0 ? expDiff : a.id.localeCompare(b.id);
+      });
+      return { status: 200, body: { items } };
     }
     if (upperMethod === "POST") {
       const auth = await requirePermission(db, headers, "donations.manage");
@@ -615,9 +647,10 @@ export async function handleApiRequest({ db, method, path, headers = {}, body = 
         const donorName = String(body.donorName ?? "Anonymous").trim();
         const category = String(body.category ?? "Food").trim();
         const boxes = toInt(body.boxes ?? 0, 0);
+        const expiresInMinutes = toInt(body.expiresInMinutes ?? 360, 360);
         if (!id || boxes <= 0) throw new Error("Donation id and positive boxes are required");
         const preparedAt = new Date().toISOString();
-        const expiresAt = new Date(Date.now() + 6 * 3600_000).toISOString();
+        const expiresAt = new Date(Date.now() + expiresInMinutes * 60_000).toISOString();
 
         await db.transaction(async (tx) => {
           await tx.execute(
@@ -705,6 +738,11 @@ export async function handleApiRequest({ db, method, path, headers = {}, body = 
       await db.transaction(async (tx) => {
         const don = await tx.queryOne("SELECT * FROM donations WHERE id=?", [donationId]);
         if (!don) throw new Error("Donation not found");
+        const expiry = assessDonationExpiry({ expiresAt: don.expires_at }, new Date());
+        if (expiry.expiryStatus === "EXPIRED") {
+          await appendAudit(tx, auth.session.username, "CLAIM_EXPIRED_REJECTED", `Expired donation ${donationId}`);
+          throw new Error(`Cannot claim expired donation batch: ${donationId}`);
+        }
         const updated = await tx.execute(
           "UPDATE donations SET remaining_boxes = remaining_boxes - ? WHERE id=? AND remaining_boxes >= ?",
           [boxes, donationId, boxes]

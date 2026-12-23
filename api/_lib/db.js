@@ -587,7 +587,19 @@ async function runSchemaAndSeed(adapter, isPg) {
         20,
         20,
         new Date(nowMs - 1800_000).toISOString(),
-        new Date(nowMs + 4 * 3600_000).toISOString()
+        new Date(nowMs + 75 * 60_000).toISOString()
+      ]
+    );
+    await adapter.execute(
+      "INSERT INTO donations(id,donor_name,category,total_boxes,remaining_boxes,prepared_at,expires_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING",
+      [
+        "DON-503",
+        "Green Crescent Cold-Chain",
+        "Infant Milk & Meds",
+        15,
+        15,
+        new Date(nowMs - 8 * 3600_000).toISOString(),
+        new Date(nowMs - 30 * 60_000).toISOString()
       ]
     );
   }

@@ -42,8 +42,10 @@ public class Main {
             resources.save(new Resource("TEAM-01", "Medical Team 01", ResourceType.MEDICAL_TEAM, "Sector A", true, null));
         }
         if (donations.findAll().isEmpty()) {
-            donations.save(new Donation("DON-501", "Al-Khair NGO", "Food", 40, 40, Instant.now().minusSeconds(3600), Instant.now().plusSeconds(6 * 3600)));
-            donations.save(new Donation("DON-502", "City Bakery", "Food", 20, 20, Instant.now().minusSeconds(1800), Instant.now().plusSeconds(4 * 3600)));
+            Instant now = Instant.now();
+            donations.save(new Donation("DON-501", "Al-Khair NGO", "Food", 40, 40, now.minusSeconds(3600), now.plusSeconds(6 * 3600)));
+            donations.save(new Donation("DON-502", "City Bakery", "Food", 20, 20, now.minusSeconds(1800), now.plusSeconds(75 * 60)));
+            donations.save(new Donation("DON-503", "Green Crescent Cold-Chain", "Infant Milk & Meds", 15, 15, now.minusSeconds(8 * 3600), now.minusSeconds(30 * 60)));
         }
         if (requests.findAll().isEmpty()) {
             requests.save(new RescueRequest(UUID.randomUUID(), "Street 4, near Govt School", "Sector A", 6, NeedType.MEDICAL,

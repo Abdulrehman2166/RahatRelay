@@ -172,3 +172,125 @@ export const SURGE_SAMPLES = [
   { location: "Riverbend Homes", area: "Sector A", householdSize: 9, need: "SHELTER", medical: false, children: true, elderly: true, notes: "Families need a safe shelter" },
   { location: "West Clinic", area: "Sector C", householdSize: 4, need: "MEDICAL", medical: true, children: false, elderly: false, notes: "Urgent medical assistance" }
 ];
+
+const EXPIRING_SOON_MS = 2 * 3600 * 1000;
+
+export function assessDonationExpiry(donation, now = new Date()) {
+  const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
+  const expiresMs = new Date(donation.expiresAt || donation.expires_at).getTime();
+  const diffMs = expiresMs - nowMs;
+  if (!Number.isFinite(diffMs) || diffMs <= 0) {
+    const agoMin = Number.isFinite(diffMs) ? Math.max(0, Math.floor(Math.abs(diffMs) / 60000)) : 0;
+    const label = agoMin >= 60
+      ? `Expired ${Math.floor(agoMin / 60)}h ${agoMin % 60}m ago`
+      : agoMin === 0 ? "Expired just now" : `Expired ${agoMin}m ago`;
+    return {
+      expiryStatus: "EXPIRED",
+      remainingSeconds: 0,
+      remainingMinutes: 0,
+      remainingLabel: label,
+      sortOrder: 2
+    };
+  }
+  const remainingSeconds = Math.floor(diffMs / 1000);
+  const remainingMinutes = Math.max(1, Math.ceil(diffMs / 60000));
+  const hours = Math.floor(remainingMinutes / 60);
+  const remMin = remainingMinutes % 60;
+  const remainingLabel = hours === 0
+    ? `${remainingMinutes}m left`
+    : remMin === 0 ? `${hours}h left` : `${hours}h ${remMin}m left`;
+  const expiryStatus = diffMs <= EXPIRING_SOON_MS ? "EXPIRING_SOON" : "OK";
+  return {
+    expiryStatus,
+    remainingSeconds,
+    remainingMinutes,
+    remainingLabel,
+    sortOrder: expiryStatus === "EXPIRING_SOON" ? 0 : 1
+  };
+}
+
+const FLOOD_NETWORK = [
+  { id: "R-AB", from: "Sector A", to: "Sector B", name: "Canal Causeway", weight: 3, blockedAtFloodLevel: 2 },
+  { id: "R-AC", from: "Sector A", to: "Sector C", name: "West Link Road", weight: 5, blockedAtFloodLevel: 3 },
+  { id: "R-BC", from: "Sector B", to: "Sector C", name: "Highland Bypass Bridge", weight: 4, blockedAtFloodLevel: 99 },
+  { id: "R-BD", from: "Sector B", to: "Sector D", name: "Riverbank Road", weight: 3, blockedAtFloodLevel: 1 },
+  { id: "R-CD", from: "Sector C", to: "Sector D", name: "East Pumping Causeway", weight: 6, blockedAtFloodLevel: 3 }
+];
+
+const ROUTING_SECTORS = ["Sector A", "Sector B", "Sector C", "Sector D"];
+
+export function normalizeSector(raw) {
+  const cleaned = String(raw || "").trim().toUpperCase().replace(/[_-]+/g, " ");
+  if (cleaned === "A" || cleaned === "SECTOR A") return "Sector A";
+  if (cleaned === "B" || cleaned === "SECTOR B") return "Sector B";
+  if (cleaned === "C" || cleaned === "SECTOR C") return "Sector C";
+  if (cleaned === "D" || cleaned === "SECTOR D") return "Sector D";
+  throw new Error(`Unsupported sector '${String(raw || "").trim()}'. Choose Sector A, Sector B, Sector C, or Sector D.`);
+}
+
+export function shortestFloodRoute(rawFrom, rawTo, rawFloodLevel = 0) {
+  const from = normalizeSector(rawFrom);
+  const to = normalizeSector(rawTo);
+  const parsedLevel = Number.parseInt(String(rawFloodLevel ?? 0), 10);
+  const floodLevel = Math.max(0, Math.min(3, Number.isFinite(parsedLevel) ? parsedLevel : 0));
+
+  const adj = Object.fromEntries(ROUTING_SECTORS.map((s) => [s, []]));
+  const roads = FLOOD_NETWORK.map((edge) => {
+    const blocked = floodLevel >= edge.blockedAtFloodLevel;
+    if (!blocked) {
+      adj[edge.from].push({ to: edge.to, weight: edge.weight });
+      adj[edge.to].push({ to: edge.from, weight: edge.weight });
+    }
+    return { ...edge, blocked };
+  });
+
+  const dist = Object.fromEntries(ROUTING_SECTORS.map((s) => [s, Number.POSITIVE_INFINITY]));
+  const prev = {};
+  const visited = new Set();
+  dist[from] = 0;
+
+  while (visited.size < ROUTING_SECTORS.length) {
+    let cur = null;
+    let best = Number.POSITIVE_INFINITY;
+    for (const node of ROUTING_SECTORS) {
+      if (!visited.has(node) && dist[node] < best) {
+        best = dist[node];
+        cur = node;
+      }
+    }
+    if (!cur || !Number.isFinite(best)) break;
+    visited.add(cur);
+    if (cur === to) break;
+    for (const edge of adj[cur]) {
+      const next = dist[cur] + edge.weight;
+      if (next < dist[edge.to]) {
+        dist[edge.to] = next;
+        prev[edge.to] = cur;
+      }
+    }
+  }
+
+  const routeAvailable = Number.isFinite(dist[to]) && (from === to || Boolean(prev[to]));
+  const path = [];
+  if (routeAvailable) {
+    let step = to;
+    path.push(step);
+    while (step !== from) {
+      step = prev[step];
+      path.push(step);
+    }
+    path.reverse();
+  }
+
+  return {
+    ok: true,
+    from,
+    to,
+    floodLevel,
+    routeAvailable,
+    path,
+    distance: routeAvailable ? dist[to] : null,
+    blockedRoads: roads.filter((r) => r.blocked),
+    roads
+  };
+}

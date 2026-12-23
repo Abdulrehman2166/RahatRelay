@@ -23,6 +23,9 @@ import {
   TrendChart
 } from "./components.jsx";
 import { extractGpsCoords, parseSmsPayload, priorityBand, requestStatus, scoreTriage } from "./domain.js";
+import { CITIZEN_I18N } from "./i18n.js";
+import { buildRescuePassPayload, renderQrSvgMarkup } from "./qr.js";
+import { matchVoiceCommand, parseVoiceTranscript } from "./voice.js";
 
 import floodIllustration from "../../src/main/resources/web/images/flood-response.jpg";
 import requestIllustration from "../../src/main/resources/web/images/request-help.jpg";
@@ -82,10 +85,10 @@ const PAGE_GROUPS = [
   }
 ];
 const SEVERITY = {
-  CALM: { label: "Calm", value: 28 },
-  WATCH: { label: "Watch", value: 50 },
-  WARNING: { label: "Flood warning", value: 72 },
-  EMERGENCY: { label: "Severe flooding", value: 90 }
+  CALM: { label: "Calm", value: 28, floodLevel: 0 },
+  WATCH: { label: "Watch", value: 50, floodLevel: 1 },
+  WARNING: { label: "Flood warning", value: 72, floodLevel: 2 },
+  EMERGENCY: { label: "Severe flooding", value: 90, floodLevel: 3 }
 };
 const INITIAL_REQUEST = {
   location: "",
@@ -218,8 +221,15 @@ export default function App() {
   );
   const [dbHealth, setDbHealth] = useState(null);
   const [connectionNotice, setConnectionNotice] = useState(null);
+  const [lang, setLang] = useState(() => (localStorage.getItem("rr_lang") === "ur" ? "ur" : "en"));
+  const [routePlan, setRoutePlan] = useState(null);
+  const [voiceMode, setVoiceMode] = useState(null);
+  const [voiceTranscriptNote, setVoiceTranscriptNote] = useState("");
+  const [printModal, setPrintModal] = useState(null);
+  const recognitionRef = useRef(null);
   const authTokenRef = useRef(auth.token);
   authTokenRef.current = auth.token;
+  const citizenDict = CITIZEN_I18N[lang] || CITIZEN_I18N.en;
 
   const isSignedIn = Boolean(auth.token && auth.username);
   const hasPermission = useCallback(
@@ -410,6 +420,42 @@ export default function App() {
       else localStorage.removeItem(LAST_TICKET_KEY);
     } catch {}
   }, [lastTicketId]);
+
+  useEffect(() => {
+    try { localStorage.setItem("rr_lang", lang); } catch {}
+  }, [lang]);
+
+  useEffect(() => {
+    const normalizeSec = (raw, fallback = "Sector A") => {
+      const m = String(raw || "").toUpperCase().match(/(?:SECTOR\s*)?([ABCD])\b/);
+      return m ? `Sector ${m[1]}` : fallback;
+    };
+    const targetReq = requests.find((r) => r.id === assignRequestId)
+      || requests.find((r) => r.status === "PENDING" || r.status === "ASSIGNED");
+    const targetRes = resources.find((r) => r.id === assignResourceId)
+      || resources.find((r) => targetReq?.assignedResourceId && r.id === targetReq.assignedResourceId)
+      || resources.find((r) => r.available && normalizeSec(r.area, "") !== normalizeSec(targetReq?.area, ""))
+      || resources[0];
+    const toSector = normalizeSec(targetReq?.area, "Sector D");
+    const fromSector = normalizeSec(targetRes?.area, toSector === "Sector A" ? "Sector B" : "Sector A");
+    const floodLevel = SEVERITY[severity]?.floodLevel ?? 0;
+
+    let cancelled = false;
+    api(`/api/routes/shortest?from=${encodeURIComponent(fromSector)}&to=${encodeURIComponent(toSector)}&floodLevel=${floodLevel}`)
+      .then((plan) => {
+        if (!cancelled) setRoutePlan(plan);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [api, assignRequestId, assignResourceId, requests, resources, severity]);
+
+  useEffect(() => {
+    return () => {
+      if (recognitionRef.current) {
+        try { recognitionRef.current.stop(); } catch {}
+      }
+    };
+  }, []);
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: reduceMotion ? "auto" : "smooth" });
@@ -911,6 +957,140 @@ export default function App() {
     notify("Request list exported as CSV.");
   }
 
+  const openSitrep = useCallback(async () => {
+    if (!canAssign && !canVerify) {
+      navigate("account");
+      notify("Sign in as coordinator or admin to generate a SITREP.", "warning");
+      return;
+    }
+    let auditVerify = { valid: null, totalRecords: audit.length, message: "Not verified" };
+    try { auditVerify = await api("/api/audit/verify"); } catch (e) { auditVerify.message = e.message; }
+    let surge = { slaAlerts: 0, message: "None active" };
+    if (canRunSurge) {
+      try { surge = await api("/api/demo/surge/status"); } catch {}
+    }
+    setPrintModal({
+      type: "sitrep",
+      title: "RahatRelay Situation Report (SITREP)",
+      auditVerify,
+      surge,
+      generatedAt: new Date().toISOString()
+    });
+  }, [api, audit.length, canAssign, canRunSurge, canVerify]);
+
+  const openRescuePass = useCallback((ticket) => {
+    if (!ticket) {
+      notify("Select or submit a ticket first.", "warning");
+      return;
+    }
+    const payload = buildRescuePassPayload(ticket);
+    const qrSvg = renderQrSvgMarkup(payload, 196);
+    setPrintModal({
+      type: "pass",
+      title: "Printable Rescue Waybill (QR Pass)",
+      ticket,
+      payload,
+      qrSvg
+    });
+  }, []);
+
+  const stopSpeechCapture = useCallback(() => {
+    if (recognitionRef.current) {
+      try { recognitionRef.current.stop(); } catch {}
+      recognitionRef.current = null;
+    }
+    setVoiceMode(null);
+  }, []);
+
+  const startSpeechCapture = useCallback((mode) => {
+    if (voiceMode === mode) {
+      stopSpeechCapture();
+      return;
+    }
+    stopSpeechCapture();
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      if (mode === "intake") {
+        setVoiceTranscriptNote("Browser SpeechRecognition is unavailable here (try Chrome/Edge). You can still type or use GPS location.");
+      }
+      notify("Speech recognition is not supported by this browser.", "warning");
+      return;
+    }
+    const rec = new SpeechRec();
+    rec.lang = "en-US";
+    rec.interimResults = true;
+    rec.maxAlternatives = 1;
+    recognitionRef.current = rec;
+    setVoiceMode(mode);
+    if (mode === "intake") {
+      setVoiceTranscriptNote('Listening… say e.g. "6 people trapped in Sector B, children and urgent medicine"');
+    }
+
+    let finalTranscript = "";
+    rec.onresult = (event) => {
+      let interim = "";
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const chunk = event.results[i][0].transcript;
+        if (event.results[i].isFinal) finalTranscript += ` ${chunk}`;
+        else interim += ` ${chunk}`;
+      }
+      const heard = `${finalTranscript} ${interim}`.trim();
+      if (mode === "intake" && heard) setVoiceTranscriptNote(`Heard: "${heard}"`);
+      if (finalTranscript.trim()) {
+        const clean = finalTranscript.trim();
+        if (mode === "intake") {
+          const parsed = parseVoiceTranscript(clean);
+          setRequestForm((prev) => ({
+            ...prev,
+            area: parsed.area || prev.area,
+            householdSize: parsed.householdSize || prev.householdSize,
+            need: parsed.need || prev.need,
+            medical: parsed.medical,
+            children: parsed.children,
+            elderly: parsed.elderly,
+            location: !prev.location.trim() && parsed.locationHint ? parsed.locationHint : prev.location,
+            notes: parsed.notes
+          }));
+          setVoiceTranscriptNote(`Voice filled: "${parsed.notes}" — review fields and click Send request.`);
+          notify("Voice request parsed into form — review before sending.");
+        } else {
+          const cmd = matchVoiceCommand(clean);
+          if (cmd.type === "NAVIGATE") {
+            navigate(cmd.page);
+            notify(`Voice command: ${cmd.label}`);
+          } else if (cmd.type === "SET_FLOOD") {
+            setSeverity(cmd.severity);
+            notify(`Voice command: ${cmd.label}`);
+          } else if (cmd.type === "RUN_SURGE") {
+            if (!canRunSurge) {
+              navigate("account");
+              notify("Voice blocked by RBAC: sign in as coordinator/admin to run surge.", "warning");
+            } else {
+              navigate("command");
+              runSurge();
+            }
+          } else if (cmd.type === "VERIFY_LEDGER") {
+            navigate("logbook");
+            if (!canVerify) notify("Opened Logbook. Sign in with audit.verify permission to verify.", "warning");
+            else verifyLedger();
+          } else if (cmd.type === "GENERATE_SITREP") {
+            openSitrep();
+          } else {
+            notify(`Voice command not recognized: "${cmd.raw}"`, "warning");
+          }
+        }
+      }
+    };
+    rec.onerror = () => stopSpeechCapture();
+    rec.onend = () => stopSpeechCapture();
+    try {
+      rec.start();
+    } catch (error) {
+      stopSpeechCapture();
+      notify(`Could not start microphone: ${error.message}`, "warning");
+    }
+  }, [canRunSurge, canVerify, openSitrep, stopSpeechCapture, voiceMode]);
+
   const currentSeverity = SEVERITY[severity] || SEVERITY.CALM;
   const currentTicket = latestTicket;
   const steps = ["PENDING", "ASSIGNED", "ENROUTE", "COMPLETED"];
@@ -999,6 +1179,19 @@ export default function App() {
             <strong>{PAGE_TITLES[page]}</strong>
           </div>
           <div className="topbar-actions">
+            <button type="button" className="loc-pill-btn" onClick={() => setLang((v) => (v === "ur" ? "en" : "ur"))} aria-label="Toggle English or Urdu">
+              {citizenDict.toggleLabel}
+            </button>
+            <button
+              type="button"
+              className={`loc-pill-btn ${voiceMode === "command" ? "voice-listening" : ""}`}
+              aria-pressed={voiceMode === "command"}
+              onClick={() => startSpeechCapture("command")}
+              title="Hands-free voice navigation and desk commands"
+            >
+              <span aria-hidden="true">{voiceMode === "command" ? "◉" : "🎙"}</span>
+              {voiceMode === "command" ? "Listening…" : "Voice Cmd"}
+            </button>
             <span className={`network-status ${online ? "online" : "offline"}`}><i />{online ? "Online" : "Offline demo"}</span>
             <label className="severity-control">
               <span className="severity-icon" aria-hidden="true">≋</span>
@@ -1127,17 +1320,33 @@ export default function App() {
               )}
 
               {page === "resident" && (
-                <div className="page-content">
-                  <PageHeading eyebrow="COMMUNITY REQUEST" title="Tell us what help is needed." description="No account required. A nearby landmark helps the response team find you." image={requestIllustration} />
+                <div className={`page-content ${lang === "ur" ? "citizen-rtl" : ""}`} dir={citizenDict.dir}>
+                  <PageHeading eyebrow={citizenDict.residentEyebrow} title={citizenDict.residentTitle} description={citizenDict.residentDesc} image={requestIllustration} />
                   <div className="content-grid form-layout">
                     <Card>
-                      <div className="card-heading"><div><p className="eyebrow">NEW WAYBILL</p><h2>Your help request</h2></div><Badge tone="green">Saved if connection drops</Badge></div>
+                      <div className="card-heading">
+                        <div><p className="eyebrow">NEW WAYBILL</p><h2>{citizenDict.formHeading}</h2></div>
+                        <div className="location-action-bar">
+                          <button
+                            type="button"
+                            className={`loc-pill-btn primary ${voiceMode === "intake" ? "voice-listening" : ""}`}
+                            aria-pressed={voiceMode === "intake"}
+                            onClick={() => startSpeechCapture("intake")}
+                          >
+                            <span aria-hidden="true">{voiceMode === "intake" ? "◉" : "🎙"}</span>
+                            {voiceMode === "intake" ? citizenDict.listeningBtn : citizenDict.speakBtn}
+                          </button>
+                          <Badge tone="green">{citizenDict.savedOfflineBadge}</Badge>
+                        </div>
+                      </div>
+                      {voiceTranscriptNote && <div className="voice-transcript-banner active" role="status" aria-live="polite">{voiceTranscriptNote}</div>}
                       <form className="form-grid" onSubmit={submitRequest}>
                         <LocationPicker
                           location={requestForm.location}
                           area={requestForm.area}
                           notes={requestForm.notes}
                           online={online}
+                          labels={citizenDict}
                           onLocationChange={(nextLocation) => setRequestForm((prev) => ({ ...prev, location: nextLocation }))}
                           onSelectLocation={({ location: nextLoc, area: nextArea, notes: nextNotes }) =>
                             setRequestForm((prev) => ({
@@ -1149,16 +1358,16 @@ export default function App() {
                           }
                           onNotify={notify}
                         />
-                        <label className="field"><span>People needing help <b>*</b></span><input type="number" min="1" max="30" value={requestForm.householdSize} required onChange={(event) => setRequestForm({ ...requestForm, householdSize: Number(event.target.value) })} /></label>
-                        <label className="field"><span>Area / sector</span><select value={requestForm.area} onChange={(event) => setRequestForm({ ...requestForm, area: event.target.value })}>{["Sector A", "Sector B", "Sector C", "Sector D"].map((area) => <option key={area}>{area}</option>)}</select></label>
-                        <label className="field field-wide"><span>Main need</span><select value={requestForm.need} onChange={(event) => setRequestForm({ ...requestForm, need: event.target.value })}><option value="RESCUE">Help getting to safety</option><option value="MEDICAL">Medical help</option><option value="FOOD">Food or supplies</option><option value="SHELTER">A safe place to stay</option></select></label>
+                        <label className="field"><span>{citizenDict.peopleLabel} <b>*</b></span><input type="number" min="1" max="30" value={requestForm.householdSize} required onChange={(event) => setRequestForm({ ...requestForm, householdSize: Number(event.target.value) })} /></label>
+                        <label className="field"><span>{citizenDict.areaLabel}</span><select value={requestForm.area} onChange={(event) => setRequestForm({ ...requestForm, area: event.target.value })}>{["Sector A", "Sector B", "Sector C", "Sector D"].map((area) => <option key={area}>{area}</option>)}</select></label>
+                        <label className="field field-wide"><span>{citizenDict.mainNeedLabel}</span><select value={requestForm.need} onChange={(event) => setRequestForm({ ...requestForm, need: event.target.value })}><option value="RESCUE">{citizenDict.needs.RESCUE}</option><option value="MEDICAL">{citizenDict.needs.MEDICAL}</option><option value="FOOD">{citizenDict.needs.FOOD}</option><option value="SHELTER">{citizenDict.needs.SHELTER}</option></select></label>
                         <fieldset className="field field-wide check-field">
-                          <legend>Does anyone need extra help?</legend>
-                          <label><input type="checkbox" checked={requestForm.medical} onChange={(event) => setRequestForm({ ...requestForm, medical: event.target.checked })} /><span>Urgent medical care</span></label>
-                          <label><input type="checkbox" checked={requestForm.children} onChange={(event) => setRequestForm({ ...requestForm, children: event.target.checked })} /><span>Children are present</span></label>
-                          <label><input type="checkbox" checked={requestForm.elderly} onChange={(event) => setRequestForm({ ...requestForm, elderly: event.target.checked })} /><span>An older person is present</span></label>
+                          <legend>{citizenDict.extraHelpLegend}</legend>
+                          <label><input type="checkbox" checked={requestForm.medical} onChange={(event) => setRequestForm({ ...requestForm, medical: event.target.checked })} /><span>{citizenDict.medicalCheck}</span></label>
+                          <label><input type="checkbox" checked={requestForm.children} onChange={(event) => setRequestForm({ ...requestForm, children: event.target.checked })} /><span>{citizenDict.childrenCheck}</span></label>
+                          <label><input type="checkbox" checked={requestForm.elderly} onChange={(event) => setRequestForm({ ...requestForm, elderly: event.target.checked })} /><span>{citizenDict.elderlyCheck}</span></label>
                         </fieldset>
-                        <label className="field field-wide"><span>Anything else the team should know? <small>Optional</small></span><textarea rows="3" maxLength={400} value={requestForm.notes} placeholder="Water level, someone trapped, road blocked…" onChange={(event) => setRequestForm({ ...requestForm, notes: event.target.value })} /></label>
+                        <label className="field field-wide"><span>{citizenDict.notesLabel} <small>{citizenDict.optionalLabel}</small></span><textarea rows="3" maxLength={400} value={requestForm.notes} placeholder={citizenDict.notesPlaceholder} onChange={(event) => setRequestForm({ ...requestForm, notes: event.target.value })} /></label>
                         <div className="triage-preview field-wide">
                           <div><span className="eyebrow">EXPLAINABLE PRIORITY ESTIMATE</span><ScoreBadge score={previewTriage.score} breakdown={previewTriage.scoreBreakdown} /></div>
                           <ul>{previewTriage.scoreBreakdown.map((reason) => <li key={reason}>{reason}</li>)}</ul>
@@ -1167,20 +1376,20 @@ export default function App() {
                         <div className="form-footer field-wide">
                           <p className="muted small">{online ? "This sends a request to the local demo desk only." : "Offline demo: the request will be stored in this browser until you sync."}</p>
                           <div className="button-row">
-                            <Button type="button" tone="outline" reduceMotion={reduceMotion} onClick={() => { setRequestForm(INITIAL_REQUEST); setRequestNotice(null); }}>Clear form</Button>
-                            <Button type="submit" reduceMotion={reduceMotion}>Send request <span aria-hidden="true">→</span></Button>
+                            <Button type="button" tone="outline" reduceMotion={reduceMotion} onClick={() => { setRequestForm(INITIAL_REQUEST); setRequestNotice(null); setVoiceTranscriptNote(""); }}>{citizenDict.clearBtn}</Button>
+                            <Button type="submit" reduceMotion={reduceMotion}>{citizenDict.sendBtn} <span aria-hidden="true">→</span></Button>
                           </div>
                         </div>
                         <div className="field-wide"><Message tone={requestNotice?.tone}>{requestNotice?.text}</Message></div>
                       </form>
                     </Card>
                     <Card>
-                      <div className="card-heading"><div><p className="eyebrow">YOUR WAYBILLS</p><h2>Recent requests</h2></div><Button tone="text" onClick={() => loadAll().catch(() => {})}>Refresh</Button></div>
+                      <div className="card-heading"><div><p className="eyebrow">YOUR WAYBILLS</p><h2>{citizenDict.recentHeading}</h2></div><Button tone="text" onClick={() => loadAll().catch(() => {})}>{citizenDict.refreshBtn}</Button></div>
                       <div className="table-scroll">
-                        <table><thead><tr><th>Ticket</th><th>Location</th><th>Need</th><th>Priority</th><th>Status</th></tr></thead>
+                        <table><thead><tr><th>Ticket</th><th>{citizenDict.locationCol}</th><th>{citizenDict.needCol}</th><th>{citizenDict.priorityCol}</th><th>{citizenDict.statusCol}</th></tr></thead>
                           <tbody>{requests.slice().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 8).map((request) => (
-                            <tr key={request.id}><td className="mono">{shortId(request.id)}</td><td>{request.location}</td><td>{needLabel(request.need)}</td><td><ScoreBadge score={request.priorityScore} breakdown={request.scoreBreakdown} /></td><td><StatusBadge status={request.status} /></td></tr>
-                          ))}{!requests.length && <TableMessage columns={5}>Your tickets will appear here after you send a request.</TableMessage>}</tbody>
+                            <tr key={request.id}><td className="mono">{shortId(request.id)}</td><td>{request.location}</td><td>{citizenDict.needs[request.need] || needLabel(request.need)}</td><td><ScoreBadge score={request.priorityScore} breakdown={request.scoreBreakdown} /></td><td><Badge tone="navy">{citizenDict.statuses[request.status] || requestStatus(request.status)}</Badge></td></tr>
+                          ))}{!requests.length && <TableMessage columns={5}>{citizenDict.emptyTickets}</TableMessage>}</tbody>
                         </table>
                       </div>
                     </Card>
@@ -1200,23 +1409,23 @@ export default function App() {
               )}
 
               {page === "tracker" && (
-                <div className="page-content">
-                  <PageHeading eyebrow="REQUEST PROGRESS" title="Your latest request, at a glance." description="This demo shows the most recent request available from this browser and local desk." image={trackerIllustration} />
+                <div className={`page-content ${lang === "ur" ? "citizen-rtl" : ""}`} dir={citizenDict.dir}>
+                  <PageHeading eyebrow={citizenDict.trackerEyebrow} title={citizenDict.trackerTitle} description={citizenDict.trackerDesc} image={trackerIllustration} />
                   <Card className="tracker-card">
                     {!currentTicket ? (
-                      <div className="empty-panel"><span className="empty-emblem">RR</span><h2>No request to track yet</h2><p>Send a request first. Its waybill and latest known status will appear here.</p><Button onClick={goTo("resident")}>Request help</Button></div>
+                      <div className="empty-panel"><span className="empty-emblem">RR</span><h2>{citizenDict.trackerEmptyTitle}</h2><p>{citizenDict.trackerEmptyCopy}</p><Button onClick={goTo("resident")}>{citizenDict.requestHelpCta}</Button></div>
                     ) : (
                       <>
-                        <div className="waybill-head"><div><span className="eyebrow">REQUEST WAYBILL</span><strong className="waybill-id">{currentTicket.id}</strong></div><StatusBadge status={currentTicket.status} /></div>
+                        <div className="waybill-head"><div><span className="eyebrow">{citizenDict.ticketLabel}</span><strong className="waybill-id">{currentTicket.id}</strong></div><Badge tone="navy">{citizenDict.statuses[currentTicket.status] || requestStatus(currentTicket.status)}</Badge></div>
                         <div className="waybill-facts">
-                          <div><span>Location</span><strong>{currentTicket.location}</strong></div>
-                          <div><span>Need</span><strong>{needLabel(currentTicket.need)}</strong></div>
-                          <div><span>Priority</span><ScoreBadge score={currentTicket.priorityScore} breakdown={currentTicket.scoreBreakdown} /></div>
-                          <div><span>Current status</span><strong>{requestStatus(currentTicket.status)}</strong></div>
-                          <div><span>Assigned team</span><strong>{currentTicket.assignedResourceId || "—"}</strong></div>
+                          <div><span>{citizenDict.locationCol}</span><strong>{currentTicket.location}</strong></div>
+                          <div><span>{citizenDict.needCol}</span><strong>{citizenDict.needs[currentTicket.need] || needLabel(currentTicket.need)}</strong></div>
+                          <div><span>{citizenDict.priorityCol}</span><ScoreBadge score={currentTicket.priorityScore} breakdown={currentTicket.scoreBreakdown} /></div>
+                          <div><span>{citizenDict.statusCol}</span><strong>{citizenDict.statuses[currentTicket.status] || requestStatus(currentTicket.status)}</strong></div>
+                          <div><span>{citizenDict.assignedTeamCol}</span><strong>{currentTicket.assignedResourceId || "—"}</strong></div>
                         </div>
                         <div className="tracker-steps">
-                          {["Received", "Assigned", "En route", "Completed"].map((label, index) => (
+                          {citizenDict.steps.map((label, index) => (
                             <div className={`tracker-step ${!isTerminalClosed && index < currentStep ? "done" : ""} ${!isTerminalClosed && index === currentStep ? "current" : ""}`} key={label}>
                               <span>{!isTerminalClosed && index < currentStep ? "✓" : `0${index + 1}`}</span><strong>{label}</strong>
                             </div>
@@ -1227,7 +1436,8 @@ export default function App() {
                           const gps = extractGpsCoords(`${currentTicket.location || ""} ${currentTicket.notes || ""}`);
                           return (
                             <div className="button-row">
-                              <Button tone="outline" onClick={() => loadAll().catch(() => {})}>Refresh status</Button>
+                              <Button tone="outline" onClick={() => loadAll().catch(() => {})}>{citizenDict.refreshBtn}</Button>
+                              <Button tone="glass" onClick={() => openRescuePass(currentTicket)}>{citizenDict.viewPassBtn}</Button>
                               {gps && (
                                 <a
                                   className="button button-glass"
@@ -1255,6 +1465,7 @@ export default function App() {
                       <Button tone="glass" aria-pressed={!online} onClick={() => setOnline((value) => !value)}>{online ? "Go offline" : "Go online"}</Button>
                       <Button tone="outline" onClick={syncOutbox}>Sync outbox ({outbox.length})</Button>
                       <Button tone="text" onClick={exportCsv}>Export CSV</Button>
+                      <Button disabled={!canAssign && !canVerify} onClick={openSitrep}>Generate SITREP</Button>
                     </div>
                   </PageHeading>
 
@@ -1315,7 +1526,7 @@ export default function App() {
 
                   <Card className="map-card">
                     <div className="card-heading"><div><p className="eyebrow">SCHEMATIC · NOT GPS</p><h2>Zone situation map</h2><p className="muted">Pins update with the local request queue. Flood selector highlights low-lying demo sectors.</p></div><Badge tone={live ? "green" : "amber"}>{live ? "LIVE UPDATES" : "LOCAL VIEW"}</Badge></div>
-                    <SituationMap requests={requests} resources={resources} severity={severity} />
+                    <SituationMap requests={requests} resources={resources} severity={severity} routePlan={routePlan} />
                   </Card>
 
                   <div className="content-grid dispatch-grid">
@@ -1325,7 +1536,7 @@ export default function App() {
                         <table><thead><tr><th>Score</th><th>Ticket</th><th>Area</th><th>Location</th><th>Need</th><th>People</th><th>Status</th><th>Action</th></tr></thead>
                           <tbody>{filteredRequests.map((request) => (
                             <tr key={request.id} className={assignRequestId === request.id ? "selected-row" : ""}>
-                              <td><ScoreBadge score={request.priorityScore} breakdown={request.scoreBreakdown} /></td><td className="mono"><button type="button" className="select-ticket" disabled={request.status !== "PENDING"} aria-pressed={assignRequestId === request.id} aria-label={`Select ticket ${shortId(request.id)} for assignment`} onClick={() => setAssignRequestId(request.id)}>{shortId(request.id)}</button></td><td>{request.area || "—"}</td><td>{request.location}</td><td>{needLabel(request.need)}</td><td>{request.householdSize}</td><td><StatusBadge status={request.status} /></td><td>{request.status === "ASSIGNED" ? <Button tone="outline" disabled={!canAssign} onClick={() => completeRequest(request.id)}>Complete</Button> : "—"}</td>
+                              <td><ScoreBadge score={request.priorityScore} breakdown={request.scoreBreakdown} /></td><td className="mono"><button type="button" className="select-ticket" disabled={request.status !== "PENDING"} aria-pressed={assignRequestId === request.id} aria-label={`Select ticket ${shortId(request.id)} for assignment`} onClick={() => setAssignRequestId(request.id)}>{shortId(request.id)}</button></td><td>{request.area || "—"}</td><td>{request.location}</td><td>{needLabel(request.need)}</td><td>{request.householdSize}</td><td><StatusBadge status={request.status} /></td><td>{request.status === "ASSIGNED" ? <div className="button-row"><Button tone="text" onClick={() => openRescuePass(request)}>Rescue Pass</Button><Button tone="outline" disabled={!canAssign} onClick={() => completeRequest(request.id)}>Complete</Button></div> : "—"}</td>
                             </tr>
                           ))}{!filteredRequests.length && <TableMessage columns={8}>No requests match this filter.</TableMessage>}</tbody>
                         </table>
@@ -1354,8 +1565,22 @@ export default function App() {
                   <div className="content-grid two-to-one">
                     <Card>
                       <div className="card-heading"><div><p className="eyebrow">LOCAL INVENTORY</p><h2>Food boxes and donations</h2></div><Badge tone={canClaim ? "green" : "amber"}>{canClaim ? "TEAM ACCESS" : "VIEW ONLY"}</Badge></div>
-                      <div className="table-scroll"><table><thead><tr><th>Donation</th><th>Donor</th><th>Category</th><th>Remaining</th><th>Action</th></tr></thead>
-                        <tbody>{donations.map((donation) => <tr key={donation.id}><td className="mono">{donation.id}</td><td>{donation.donorName}</td><td>{donation.category}</td><td><strong>{donation.remainingBoxes}</strong></td><td><Button tone="outline" disabled={!canClaim || Number(donation.remainingBoxes) < 5} onClick={() => claimFood(donation.id)}>Claim 5</Button></td></tr>)}{!donations.length && <TableMessage columns={5}>No supplies have been recorded yet.</TableMessage>}</tbody>
+                      <div className="table-scroll"><table><thead><tr><th>Donation</th><th>Donor</th><th>Category</th><th>Remaining</th><th>Expiry / Cold-Chain</th><th>Action</th></tr></thead>
+                        <tbody>{donations.map((donation) => {
+                          const exp = donation.expiryStatus || "OK";
+                          const isExpired = exp === "EXPIRED";
+                          const expTone = exp === "EXPIRING_SOON" ? "soon" : isExpired ? "expired" : "ok";
+                          return (
+                            <tr key={donation.id} className={isExpired ? "row-expired" : ""}>
+                              <td className="mono">{donation.id}</td>
+                              <td>{donation.donorName}</td>
+                              <td>{donation.category}</td>
+                              <td><strong>{donation.remainingBoxes}</strong></td>
+                              <td><span className={`expiry-pill ${expTone}`}>{exp === "EXPIRING_SOON" ? "EXPIRING SOON" : exp} · {donation.remainingLabel || "Active"}</span></td>
+                              <td><Button tone="outline" disabled={!canClaim || isExpired || Number(donation.remainingBoxes) < 5} title={isExpired ? "Expired batch — cannot be claimed" : ""} onClick={() => claimFood(donation.id)}>{isExpired ? "Expired" : "Claim 5"}</Button></td>
+                            </tr>
+                          );
+                        })}{!donations.length && <TableMessage columns={6}>No supplies have been recorded yet.</TableMessage>}</tbody>
                       </table></div>
                       {!canClaim && <Message tone="warning">Sign in as a coordinator or admin to claim supplies. Stock is checked atomically by the server.</Message>}
                     </Card>
@@ -1469,6 +1694,96 @@ export default function App() {
 
         <footer className="app-footer"><span><strong>RahatRelay</strong> · Local flood-help coordination demo</span><span>Demo only · No real emergency response</span></footer>
       </div>
+
+      {printModal && (
+        <div className="print-modal-backdrop" id="printModalBackdrop" role="dialog" aria-modal="true" aria-label={printModal.title} onClick={(e) => { if (e.target === e.currentTarget) setPrintModal(null); }}>
+          <div className="print-modal-sheet" id="printSheet">
+            <div className="print-modal-actions no-print">
+              <strong style={{ color: "var(--gold)" }}>{printModal.title}</strong>
+              <div className="button-row">
+                <Button onClick={() => window.print()}>Print / Save as PDF</Button>
+                <Button tone="outline" onClick={() => setPrintModal(null)}>Close</Button>
+              </div>
+            </div>
+            {printModal.type === "sitrep" ? (
+              <div className="sitrep-doc">
+                <header className="sitrep-header">
+                  <div>
+                    <p className="sitrep-kicker">RAHATRELAY EMERGENCY OPERATIONS SITREP</p>
+                    <h2>Flood Response Situation Report</h2>
+                    <p className="sitrep-meta">Generated: {new Date(printModal.generatedAt).toLocaleString()} · Org: Demo Org / Demo District · Prepared by: <strong>{auth.username} ({auth.role})</strong></p>
+                  </div>
+                  <div className="sitrep-flood-badge">Flood Alert: <strong>{currentSeverity.label}</strong></div>
+                </header>
+                <section className="sitrep-kpis">
+                  <div><span>Total Tickets</span><strong>{requests.length}</strong></div>
+                  <div><span>Pending / Queued</span><strong>{pendingCount + outbox.length}</strong></div>
+                  <div><span>Assigned</span><strong>{assignedCount}</strong></div>
+                  <div><span>Completed</span><strong>{completedCount}</strong></div>
+                  <div><span>Critical (≥80)</span><strong>{requests.filter((r) => Number(r.priorityScore || 0) >= 80 && r.status !== "COMPLETED").length}</strong></div>
+                </section>
+                <div className="sitrep-two-col">
+                  <section>
+                    <h3>Sector Demand Breakdown</h3>
+                    <table className="sitrep-table">
+                      <thead><tr><th>Sector</th><th>Pending</th><th>Assigned</th><th>Total</th></tr></thead>
+                      <tbody>
+                        {["Sector A", "Sector B", "Sector C", "Sector D"].map((sec) => {
+                          const list = requests.filter((r) => String(r.area || "").toLowerCase().includes(sec.toLowerCase()));
+                          return (
+                            <tr key={sec}>
+                              <td><strong>{sec}</strong></td>
+                              <td>{list.filter((r) => r.status === "PENDING" || r.status === "QUEUED_OFFLINE").length}</td>
+                              <td>{list.filter((r) => r.status === "ASSIGNED").length}</td>
+                              <td>{list.length}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </section>
+                  <section>
+                    <h3>Fleet &amp; Relief Readiness</h3>
+                    <table className="sitrep-table">
+                      <tbody>
+                        <tr><td>Units Available / Total</td><td><strong>{freeResourceCount} / {resources.length}</strong></td></tr>
+                        <tr><td>Edible Boxes Remaining</td><td><strong>{foodBoxCount} boxes</strong></td></tr>
+                        <tr><td>Expiring Soon (≤ 2h)</td><td><strong>{donations.filter((d) => d.expiryStatus === "EXPIRING_SOON").reduce((s, d) => s + Number(d.remainingBoxes || 0), 0)} boxes</strong></td></tr>
+                        <tr><td>Expired Batches Locked</td><td><strong>{donations.filter((d) => d.expiryStatus === "EXPIRED").length} batch(es)</strong></td></tr>
+                      </tbody>
+                    </table>
+                  </section>
+                </div>
+                <section className="sitrep-integrity">
+                  <h3>SHA-256 Audit Ledger &amp; SLA Status</h3>
+                  <p><strong>Audit Chain:</strong> {printModal.auditVerify?.valid ? "VERIFIED INTACT" : "ATTENTION NEEDED"} — {printModal.auditVerify?.message} ({printModal.auditVerify?.totalRecords} records)</p>
+                  <p><strong>SLA Escalations:</strong> {printModal.surge?.slaAlerts || 0} active alert(s) — {printModal.surge?.message || ""}</p>
+                </section>
+              </div>
+            ) : (
+              <div className="rescue-pass-card">
+                <div className="pass-info">
+                  <p className="sitrep-kicker">RAHATRELAY OFFLINE FIELD WAYBILL</p>
+                  <h2>Rescue Dispatch Pass</h2>
+                  <div className="pass-grid">
+                    <div><span>Ticket ID</span><strong className="mono">{printModal.ticket.id}</strong></div>
+                    <div><span>Sector / Area</span><strong>{printModal.ticket.area || "—"}</strong></div>
+                    <div><span>Location / Landmark</span><strong>{printModal.ticket.location}</strong></div>
+                    <div><span>Assigned Unit</span><strong>{printModal.ticket.assignedResourceId || "PENDING ASSIGNMENT"}</strong></div>
+                    <div><span>Household Size</span><strong>{printModal.ticket.householdSize} people</strong></div>
+                    <div><span>Need &amp; Status</span><strong>{printModal.ticket.need} · {requestStatus(printModal.ticket.status)}</strong></div>
+                  </div>
+                </div>
+                <div className="pass-qr-box">
+                  <div dangerouslySetInnerHTML={{ __html: printModal.qrSvg }} />
+                  <code className="pass-payload">{printModal.payload}</code>
+                  <span className="sitrep-meta">Scan offline to verify field relief handoff</span>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       <div className="toast-stack" aria-live="polite" aria-atomic="true">
         <AnimatePresence>{toasts.map((toast) => <motion.div key={toast.id} className={`toast toast-${toast.tone}`} initial={reduceMotion ? false : { opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 20 }} transition={{ duration: reduceMotion ? 0 : 0.18 }}>{toast.message}</motion.div>)}</AnimatePresence>

@@ -92,6 +92,7 @@ export default async function handler(req, res) {
       db,
       method: req.method,
       path: apiPath,
+      search,
       headers: req.headers,
       body
     });

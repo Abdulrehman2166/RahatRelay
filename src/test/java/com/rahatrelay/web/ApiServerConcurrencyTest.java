@@ -5,6 +5,7 @@ import com.rahatrelay.repository.*;
 import com.rahatrelay.service.AuthService;
 import com.rahatrelay.service.PasswordHasher;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.CleanupMode;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.net.URI;
@@ -20,7 +21,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ApiServerConcurrencyTest {
-    @TempDir
+    @TempDir(cleanup = CleanupMode.NEVER)
     Path tempDir;
 
     @Test

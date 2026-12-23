@@ -45,6 +45,9 @@ public class ApiServer {
     private final AutoMatchService autoMatchService;
     private final SmsBridgeParser smsBridgeParser;
     private final CrisisSurgeService crisisSurgeService;
+    private final ExpiryService expiryService;
+    private final FloodRoutingService floodRoutingService;
+    private final Clock clock;
     private final EventBus<String> events;
     private final SseHub sse = new SseHub();
     private final String dbPath;
@@ -55,8 +58,13 @@ public class ApiServer {
     }
 
     public ApiServer(String host, int port, Database db, String dbPath) throws IOException {
+        this(host, port, db, dbPath, new SystemClock());
+    }
+
+    public ApiServer(String host, int port, Database db, String dbPath, Clock clock) throws IOException {
         this.db = db;
         this.dbPath = (dbPath == null || dbPath.isBlank()) ? "rahatrelay.db" : dbPath;
+        this.clock = clock != null ? clock : new SystemClock();
         this.requestRepo = new SqliteRequestRepository(db);
         this.resourceRepo = new SqliteResourceRepository(db);
         this.donationRepo = new SqliteDonationRepository(db);
@@ -65,16 +73,17 @@ public class ApiServer {
         this.sessionRepo = new SqliteSessionRepository(db);
 
         this.events = new EventBus<>();
-        Clock clock = new SystemClock();
-        this.auditService = new AuditService(auditRepo, clock);
-        this.requestService = new RequestService(requestRepo, clock, new SimpleNetworkStatus(true), auditService, events);
+        this.auditService = new AuditService(auditRepo, this.clock);
+        this.requestService = new RequestService(requestRepo, this.clock, new SimpleNetworkStatus(true), auditService, events);
         this.assignmentService = new AssignmentService(requestRepo, resourceRepo, auditService, events);
-        this.foodClaimService = new FoodClaimService(donationRepo, auditService, events);
+        this.foodClaimService = new FoodClaimService(donationRepo, auditService, events, this.clock);
+        this.expiryService = new ExpiryService(donationRepo, requestRepo, this.clock, auditService, events);
+        this.floodRoutingService = new FloodRoutingService();
         this.authService = new AuthService(userRepo, new PasswordHasher());
         this.otpService = new OtpService(
                 new SqliteOtpChallengeRepository(db),
                 new FakeSmsGateway(),
-                clock,
+                this.clock,
                 new PasswordHasher()
         );
         this.invitationService = new InvitationService(
@@ -85,7 +94,7 @@ public class ApiServer {
         this.offlineSyncService = new OfflineSyncService(requestRepo, new SimpleNetworkStatus(true), auditService);
         this.autoMatchService = new AutoMatchService();
         this.smsBridgeParser = new SmsBridgeParser();
-        this.crisisSurgeService = new CrisisSurgeService(requestService, auditService, events, clock);
+        this.crisisSurgeService = new CrisisSurgeService(requestService, auditService, events, this.clock);
 
         events.subscribe(msg -> sse.broadcast("update", JsonUtil.obj(Map.of("message", msg, "at", Instant.now().toString()))));
 
@@ -96,6 +105,7 @@ public class ApiServer {
         server.createContext("/api/requests", this::requests);
         server.createContext("/api/sms-bridge", this::smsBridge);
         server.createContext("/api/demo/surge", this::demoSurge);
+        server.createContext("/api/routes/shortest", this::shortestRoute);
         server.createContext("/api/resources", this::resources);
         server.createContext("/api/donations", this::donations);
         server.createContext("/api/assign", this::assign);
@@ -118,6 +128,11 @@ public class ApiServer {
         sse.closeAll();
         server.stop(0);
         executor.shutdownNow();
+        try {
+            executor.awaitTermination(2, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
         crisisSurgeService.close();
     }
     public int port() { return server.getAddress().getPort(); }
@@ -349,7 +364,10 @@ public class ApiServer {
         try {
             if ("OPTIONS".equalsIgnoreCase(ex.getRequestMethod())) { sendJson(ex, 204, Map.of("ok", true)); return; }
             if ("GET".equals(ex.getRequestMethod())) {
-                List<Map<String, Object>> list = donationRepo.findAll().stream().map(this::donationToMap).collect(Collectors.toList());
+                List<Map<String, Object>> list = expiryService.sortDonationsByUrgency(donationRepo.findAll())
+                        .stream()
+                        .map(this::donationToMap)
+                        .collect(Collectors.toList());
                 sendJson(ex, 200, Map.of("items", list));
                 return;
             }
@@ -358,12 +376,16 @@ public class ApiServer {
                 if (session == null) return;
                 Map<String, Object> body = JsonUtil.parseFlatObject(readBody(ex));
                 int boxes = toInt(body.getOrDefault("boxes", 0), 0);
+                long expiresInMinutes = body.get("expiresInMinutes") != null
+                        ? Long.parseLong(String.valueOf(body.get("expiresInMinutes")))
+                        : 360L;
+                Instant now = clock.now();
                 Donation d = new Donation(
                         str(body.get("id")),
                         str(body.getOrDefault("donorName","Anonymous")),
                         str(body.getOrDefault("category","Food")),
                         boxes, boxes,
-                        Instant.now(), Instant.now().plusSeconds(6 * 3600)
+                        now, now.plusSeconds(expiresInMinutes * 60L)
                 );
                 donationRepo.save(d);
                 auditService.record(session.username, "DONATION_CREATE", "Created donation " + d.id() + " boxes=" + boxes);
@@ -375,6 +397,61 @@ public class ApiServer {
         } catch (Exception e) {
             sendJson(ex, 400, Map.of("ok", false, "error", e.getMessage()));
         }
+    }
+
+    private void shortestRoute(HttpExchange ex) throws IOException {
+        if ("OPTIONS".equalsIgnoreCase(ex.getRequestMethod())) { sendJson(ex, 204, Map.of("ok", true)); return; }
+        if (!"GET".equals(ex.getRequestMethod())) {
+            sendJson(ex, 405, errorMap("Method not allowed", "Method not allowed"));
+            return;
+        }
+        try {
+            Map<String, String> query = parseQueryParams(ex.getRequestURI().getRawQuery());
+            String from = query.getOrDefault("from", "");
+            String to = query.getOrDefault("to", "");
+            int floodLevel = toInt(query.getOrDefault("floodLevel", "0"), 0);
+            FloodRoutingService.RoutePlan plan = floodRoutingService.shortestRoute(from, to, floodLevel);
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("ok", true);
+            out.put("from", plan.from());
+            out.put("to", plan.to());
+            out.put("floodLevel", plan.floodLevel());
+            out.put("routeAvailable", plan.routeAvailable());
+            out.put("path", plan.path());
+            out.put("distance", plan.distance());
+            out.put("blockedRoads", plan.blockedRoads().stream().map(this::roadToMap).collect(Collectors.toList()));
+            out.put("roads", plan.roads().stream().map(this::roadToMap).collect(Collectors.toList()));
+            sendJson(ex, 200, out);
+        } catch (IllegalArgumentException e) {
+            sendJson(ex, 400, errorMap(e.getMessage(), "Invalid route parameters."));
+        }
+    }
+
+    private Map<String, Object> roadToMap(FloodRoutingService.RoadSegment road) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", road.id());
+        m.put("from", road.from());
+        m.put("to", road.to());
+        m.put("name", road.name());
+        m.put("weight", road.weight());
+        m.put("blockedAtFloodLevel", road.blockedAtFloodLevel());
+        m.put("blocked", road.blocked());
+        return m;
+    }
+
+    private static Map<String, String> parseQueryParams(String rawQuery) {
+        Map<String, String> params = new LinkedHashMap<>();
+        if (rawQuery == null || rawQuery.isBlank()) return params;
+        for (String pair : rawQuery.split("&")) {
+            if (pair.isBlank()) continue;
+            int eq = pair.indexOf('=');
+            String rawKey = eq >= 0 ? pair.substring(0, eq) : pair;
+            String rawVal = eq >= 0 ? pair.substring(eq + 1) : "";
+            String key = java.net.URLDecoder.decode(rawKey, StandardCharsets.UTF_8);
+            String val = java.net.URLDecoder.decode(rawVal, StandardCharsets.UTF_8);
+            params.put(key, val);
+        }
+        return params;
     }
 
     private void assign(HttpExchange ex) throws IOException {
@@ -805,10 +882,15 @@ public class ApiServer {
         return m;
     }
     private Map<String, Object> donationToMap(Donation d) {
+        ExpiryService.ExpiryAssessment expiry = expiryService.assess(d);
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", d.id()); m.put("donorName", d.donorName()); m.put("category", d.category());
         m.put("totalBoxes", d.totalBoxes()); m.put("remainingBoxes", d.remainingBoxes());
         m.put("preparedAt", d.preparedAt().toString()); m.put("expiresAt", d.expiresAt().toString());
+        m.put("expiryStatus", expiry.status().name());
+        m.put("remainingSeconds", expiry.remainingSeconds());
+        m.put("remainingMinutes", expiry.remainingMinutes());
+        m.put("remainingLabel", expiry.remainingLabel());
         return m;
     }
 
