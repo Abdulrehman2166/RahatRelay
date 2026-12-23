@@ -14,7 +14,10 @@ public class SqliteDonationRepository {
     public SqliteDonationRepository(Database db) { this.db = db; }
 
     public void save(Donation d) {
-        String sql = "INSERT OR REPLACE INTO donations(id,donor_name,category,total_boxes,remaining_boxes,prepared_at,expires_at) VALUES(?,?,?,?,?,?,?)";
+        String sql = "INSERT INTO donations(id,donor_name,category,total_boxes,remaining_boxes,prepared_at,expires_at) VALUES(?,?,?,?,?,?,?) " +
+                "ON CONFLICT(id) DO UPDATE SET donor_name=excluded.donor_name,category=excluded.category," +
+                "total_boxes=excluded.total_boxes,remaining_boxes=excluded.remaining_boxes," +
+                "prepared_at=excluded.prepared_at,expires_at=excluded.expires_at";
         try (Connection c = db.connect(); PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setString(1, d.id());
             ps.setString(2, d.donorName());

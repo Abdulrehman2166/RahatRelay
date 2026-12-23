@@ -1,5 +1,7 @@
 ﻿/web/node_modules/
 /web/dist/
+/node_modules/
+/frontend/dist/
 /target/
 /.github/modernize/
 .DS_Store

@@ -1,6 +1,7 @@
 package com.rahatrelay.service;
 
 import com.rahatrelay.generic.Result;
+import com.rahatrelay.model.AccountStatus;
 import com.rahatrelay.model.User;
 import com.rahatrelay.model.UserRole;
 import com.rahatrelay.repository.SqliteUserRepository;
@@ -8,6 +9,7 @@ import com.rahatrelay.repository.SqliteUserRepository;
 import java.util.Optional;
 
 public class AuthService {
+    private static final int FAILED_LOGIN_LIMIT = 5;
     private final SqliteUserRepository users;
     private final PasswordHasher hasher;
 
@@ -23,12 +25,23 @@ public class AuthService {
     }
 
     public Result<User> login(String username, String password) {
+        if (username == null || username.isBlank() || password == null || password.isBlank()) {
+            return Result.fail("Invalid username or password");
+        }
         Optional<User> found = users.findByUsername(username);
-        if (found.isEmpty()) return Result.fail("Unknown user");
+        if (found.isEmpty()) return Result.fail("Invalid username or password");
         User user = found.get();
         if (!hasher.matches(password, user.saltBase64(), user.hashBase64())) {
-            return Result.fail("Wrong password");
+            users.recordFailedLogin(username, FAILED_LOGIN_LIMIT);
+            return Result.fail("Invalid username or password");
         }
+        if (user.status() == AccountStatus.LOCKED) {
+            return Result.fail("Account locked. Contact an agency administrator.");
+        }
+        if (user.status() != AccountStatus.ACTIVE) {
+            return Result.fail("Account is " + user.status().name().toLowerCase().replace('_', ' ') + ".");
+        }
+        users.clearFailedLogins(username);
         return Result.ok(user);
     }
 }

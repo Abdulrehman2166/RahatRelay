@@ -90,4 +90,69 @@ public class AssignmentService {
             if (requestLocked) requestLock.unlock();
         }
     }
+
+    /**
+     * Marks an assigned request as completed and releases its reserved resource back to available.
+     */
+    public boolean complete(String requestId, String coordinator) {
+        if (requestId == null || requestId.isBlank()) {
+            throw new ValidationException("requestId required");
+        }
+        ReentrantLock requestLock = requestLocks.computeIfAbsent(requestId, k -> new ReentrantLock());
+        boolean requestLocked = false;
+        try {
+            requestLocked = requestLock.tryLock(2, TimeUnit.SECONDS);
+            if (!requestLocked) {
+                audit.record(coordinator, "COMPLETE_TIMEOUT", "Lock busy for request " + requestId);
+                throw new AssignmentConflictException("Request is busy, try again");
+            }
+
+            RescueRequest req = requests.findById(requestId)
+                    .orElseThrow(() -> new ValidationException("Request not found"));
+            if (req.status() != RequestStatus.ASSIGNED) {
+                throw new AssignmentConflictException("Request is not assigned: " + req.status());
+            }
+
+            String resourceId = req.assignedResourceId();
+            boolean released = false;
+            if (resourceId != null && !resourceId.isBlank()) {
+                ReentrantLock resourceLock = resourceLocks.computeIfAbsent(resourceId, k -> new ReentrantLock());
+                boolean resourceLocked = false;
+                try {
+                    resourceLocked = resourceLock.tryLock(2, TimeUnit.SECONDS);
+                    if (!resourceLocked) {
+                        audit.record(coordinator, "COMPLETE_TIMEOUT", "Lock busy for resource " + resourceId);
+                        throw new AssignmentConflictException("Resource is busy, try again");
+                    }
+                    released = resources.releaseIfAssigned(resourceId, requestId);
+                    try {
+                        requests.save(req.withStatus(RequestStatus.COMPLETED, resourceId));
+                    } catch (RuntimeException e) {
+                        if (released) {
+                            try {
+                                resources.reserveIfAvailable(resourceId, requestId);
+                            } catch (RuntimeException cleanupError) {
+                                e.addSuppressed(cleanupError);
+                            }
+                        }
+                        throw e;
+                    }
+                } finally {
+                    if (resourceLocked) resourceLock.unlock();
+                }
+            } else {
+                requests.save(req.withStatus(RequestStatus.COMPLETED, null));
+            }
+
+            audit.record(coordinator, "COMPLETED",
+                    "Completed request " + requestId + (resourceId == null ? "" : " (released " + resourceId + ")"));
+            events.publish("request.completed:" + requestId);
+            return true;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AssignmentConflictException("Completion interrupted");
+        } finally {
+            if (requestLocked) requestLock.unlock();
+        }
+    }
 }

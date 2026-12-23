@@ -83,6 +83,15 @@ public final class JsonUtil {
         return out;
     }
 
+    private static boolean isUnescapedQuote(String s, int index) {
+        if (s.charAt(index) != '"') return false;
+        int backslashes = 0;
+        for (int j = index - 1; j >= 0 && s.charAt(j) == '\\'; j--) {
+            backslashes++;
+        }
+        return (backslashes % 2) == 0;
+    }
+
     private static List<String> splitTopLevel(String s) {
         List<String> parts = new ArrayList<>();
         StringBuilder cur = new StringBuilder();
@@ -90,7 +99,7 @@ public final class JsonUtil {
         int depth = 0;
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);
-            if (c == '"' && (i == 0 || s.charAt(i - 1) != '\\')) inStr = !inStr;
+            if (isUnescapedQuote(s, i)) inStr = !inStr;
             if (!inStr) {
                 if (c == '{' || c == '[') depth++;
                 if (c == '}' || c == ']') depth--;
@@ -107,7 +116,7 @@ public final class JsonUtil {
         int depth = 0;
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);
-            if (c == '"' && (i == 0 || s.charAt(i - 1) != '\\')) inStr = !inStr;
+            if (isUnescapedQuote(s, i)) inStr = !inStr;
             if (!inStr) {
                 if (c == '{' || c == '[') depth++;
                 if (c == '}' || c == ']') depth--;
@@ -136,6 +145,35 @@ public final class JsonUtil {
         if (s.startsWith("\"") && s.endsWith("\"") && s.length() >= 2) {
             s = s.substring(1, s.length() - 1);
         }
-        return s.replace("\\\"", "\"").replace("\\n", "\n").replace("\\r", "\r").replace("\\t", "\t").replace("\\\\", "\\");
+        StringBuilder out = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '\\' && i + 1 < s.length()) {
+                char next = s.charAt(++i);
+                switch (next) {
+                    case '"' -> out.append('"');
+                    case '\\' -> out.append('\\');
+                    case '/' -> out.append('/');
+                    case 'n' -> out.append('\n');
+                    case 'r' -> out.append('\r');
+                    case 't' -> out.append('\t');
+                    case 'b' -> out.append('\b');
+                    case 'f' -> out.append('\f');
+                    case 'u' -> {
+                        if (i + 4 < s.length()) {
+                            String hex = s.substring(i + 1, i + 5);
+                            out.append((char) Integer.parseInt(hex, 16));
+                            i += 4;
+                        } else {
+                            out.append('u');
+                        }
+                    }
+                    default -> out.append(next);
+                }
+            } else {
+                out.append(c);
+            }
+        }
+        return out.toString();
     }
 }

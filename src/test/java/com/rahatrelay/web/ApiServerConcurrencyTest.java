@@ -127,6 +127,106 @@ class ApiServerConcurrencyTest {
         }
     }
 
+    @Test
+    void auditorCannotAssignResources() throws Exception {
+        Database db = new Database(tempDir.resolve("auditor-api.db").toString());
+        db.init();
+        new AuthService(new SqliteUserRepository(db), new PasswordHasher())
+                .register("auditor", "audit123", UserRole.AUDITOR);
+        UUID requestId = UUID.randomUUID();
+        Instant now = Instant.now();
+        new SqliteRequestRepository(db).save(new RescueRequest(requestId, "Loc 1", "A", 2, NeedType.RESCUE,
+                false, false, false, "", RequestStatus.PENDING, now, null));
+        new SqliteResourceRepository(db).save(new Resource("BOAT-1", "Boat 1", ResourceType.BOAT, "A", true, null));
+
+        ApiServer server = new ApiServer(0, db);
+        server.start();
+        try {
+            HttpClient client = HttpClient.newHttpClient();
+            String token = (String) JsonUtil.parseFlatObject(
+                    post(client, server.port(), "/api/login",
+                            "{\"username\":\"auditor\",\"password\":\"audit123\"}").body()).get("token");
+            HttpRequest request = HttpRequest.newBuilder(URI.create(
+                            "http://127.0.0.1:" + server.port() + "/api/assign"))
+                    .header("Content-Type", "application/json")
+                    .header("Authorization", "Bearer " + token)
+                    .POST(HttpRequest.BodyPublishers.ofString(
+                            "{\"requestId\":\"" + requestId + "\",\"resourceId\":\"BOAT-1\"}"))
+                    .build();
+
+            assertEquals(403, client.send(request, HttpResponse.BodyHandlers.ofString()).statusCode());
+            assertTrue(new SqliteResourceRepository(db).findById("BOAT-1").orElseThrow().available());
+        } finally {
+            server.stop();
+        }
+    }
+
+    @Test
+    void supportsGetRequestCompleteLifecycleDuplicate409AndBlocksPathTraversal() throws Exception {
+        Database db = new Database(tempDir.resolve("lifecycle-api.db").toString());
+        db.init();
+        new AuthService(new SqliteUserRepository(db), new PasswordHasher())
+                .register("coord", "coord123", UserRole.COORDINATOR);
+        new SqliteResourceRepository(db)
+                .save(new Resource("BOAT-1", "Boat 1", ResourceType.BOAT, "Sector A", true, null));
+
+        ApiServer server = new ApiServer(0, db);
+        server.start();
+        try {
+            HttpClient client = HttpClient.newHttpClient();
+            String token = login(client, server.port());
+            UUID id = UUID.randomUUID();
+            String payload = "{\"id\":\"" + id + "\",\"location\":\"Canal Road\",\"area\":\"Sector A\",\"householdSize\":4,\"need\":\"RESCUE\"}";
+
+            HttpResponse<String> created = post(client, server.port(), "/api/requests", payload);
+            assertEquals(201, created.statusCode());
+            HttpResponse<String> duplicate = post(client, server.port(), "/api/requests", payload);
+            assertEquals(409, duplicate.statusCode());
+
+            HttpResponse<String> single = client.send(
+                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.port() + "/api/requests/" + id)).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, single.statusCode());
+            assertTrue(single.body().contains(id.toString()));
+
+            HttpResponse<String> missing = client.send(
+                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.port() + "/api/requests/" + UUID.randomUUID())).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(404, missing.statusCode());
+
+            HttpResponse<String> assign = client.send(
+                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.port() + "/api/assign"))
+                            .header("Content-Type", "application/json")
+                            .header("Authorization", "Bearer " + token)
+                            .POST(HttpRequest.BodyPublishers.ofString("{\"requestId\":\"" + id + "\",\"resourceId\":\"BOAT-1\"}"))
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, assign.statusCode());
+
+            HttpResponse<String> guestComplete = post(client, server.port(), "/api/requests/" + id + "/complete", "{}");
+            assertEquals(401, guestComplete.statusCode());
+
+            HttpResponse<String> completed = client.send(
+                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.port() + "/api/requests/" + id + "/complete"))
+                            .header("Content-Type", "application/json")
+                            .header("Authorization", "Bearer " + token)
+                            .POST(HttpRequest.BodyPublishers.ofString("{}"))
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, completed.statusCode());
+            assertTrue(completed.body().contains("\"COMPLETED\""));
+            assertTrue(new SqliteResourceRepository(db).findById("BOAT-1").orElseThrow().available());
+
+            HttpResponse<String> traversal = client.send(
+                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.port() + "/../com/rahatrelay/web/Main.class"))
+                            .GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertTrue(traversal.statusCode() == 400 || traversal.statusCode() == 404);
+        } finally {
+            server.stop();
+        }
+    }
+
     private String login(HttpClient client, int port) throws Exception {
         HttpResponse<String> response = post(client, port, "/api/login",
                 "{\"username\":\"coord\",\"password\":\"coord123\"}");

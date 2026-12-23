@@ -124,4 +124,31 @@ class AssignmentStressTest {
         assertEquals(1, assignedCount);
         assertEquals(1, pendingCount);
     }
+
+    @Test
+    void completeReleasesResourceAndRejectsDuplicateCompletion() throws Exception {
+        Database db = new Database(tempDir.resolve("complete.db").toString());
+        db.init();
+        SqliteRequestRepository reqRepo = new SqliteRequestRepository(db);
+        SqliteResourceRepository resRepo = new SqliteResourceRepository(db);
+        AuditService audit = new AuditService(
+                new SqliteAuditRepository(db),
+                new FakeClock(Instant.parse("2026-01-01T00:00:00Z")));
+        AssignmentService service = new AssignmentService(reqRepo, resRepo, audit, new EventBus<>());
+
+        UUID reqId = UUID.randomUUID();
+        reqRepo.save(new RescueRequest(reqId, "Main Rd", "Sector A", 3, NeedType.RESCUE,
+                false, false, false, "", RequestStatus.PENDING, Instant.parse("2026-01-01T00:00:00Z"), null));
+        resRepo.save(new Resource("BOAT-1", "Boat 1", ResourceType.BOAT, "Sector A", true, null));
+
+        assertTrue(service.assign(reqId.toString(), "BOAT-1", "coord"));
+        assertFalse(resRepo.findById("BOAT-1").orElseThrow().available());
+
+        assertTrue(service.complete(reqId.toString(), "coord"));
+        assertEquals(RequestStatus.COMPLETED, reqRepo.findById(reqId.toString()).orElseThrow().status());
+        assertTrue(resRepo.findById("BOAT-1").orElseThrow().available());
+        assertNull(resRepo.findById("BOAT-1").orElseThrow().assignedRequestId());
+
+        assertThrows(RuntimeException.class, () -> service.complete(reqId.toString(), "coord"));
+    }
 }

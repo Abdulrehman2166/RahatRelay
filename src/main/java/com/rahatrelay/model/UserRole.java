@@ -6,5 +6,8 @@ public enum UserRole {
     VOLUNTEER,
     SHELTER_MANAGER,
     DONOR,
-    ADMIN
+    ADMIN,
+    AGENCY_ADMIN,
+    SUPER_ADMIN,
+    AUDITOR
 }

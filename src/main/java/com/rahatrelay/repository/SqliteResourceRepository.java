@@ -14,7 +14,9 @@ public class SqliteResourceRepository {
     public SqliteResourceRepository(Database db) { this.db = db; }
 
     public void save(Resource r) {
-        String sql = "INSERT OR REPLACE INTO resources(id,name,type,area,available,assigned_request_id) VALUES(?,?,?,?,?,?)";
+        String sql = "INSERT INTO resources(id,name,type,area,available,assigned_request_id) VALUES(?,?,?,?,?,?) " +
+                "ON CONFLICT(id) DO UPDATE SET name=excluded.name,type=excluded.type,area=excluded.area," +
+                "available=excluded.available,assigned_request_id=excluded.assigned_request_id";
         try (Connection c = db.connect(); PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setString(1, r.id());
             ps.setString(2, r.name());

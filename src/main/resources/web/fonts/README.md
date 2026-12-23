@@ -2,7 +2,7 @@
 
 This project uses local font files only (no CDN). The app must work with fallbacks when files are missing.
 
-Place font files in this folder:
+The required `.woff2` files are bundled in this folder (no download needed at runtime). Fallback stacks still work if they are missing. Expected files:
 
 ## Fraunces (display/headings)
 - `Fraunces-Variable.woff2` (preferred) or `Fraunces-Variable.ttf`
