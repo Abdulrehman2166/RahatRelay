@@ -2292,6 +2292,102 @@ code{color:var(--gold);background:rgba(4,8,18,0.62);border:1px solid var(--line)
 .footer{color:var(--cream-muted);background:#09101E;border-top:1px solid var(--line);}
 .footer strong{color:var(--cream-hi);}
 
+/* Interactive Location Picker & Current Location Controls */
+.location-field{display:grid;gap:8px;}
+.location-header{
+  display:flex;align-items:center;justify-content:space-between;
+  flex-wrap:wrap;gap:8px;
+}
+.location-header label{font-size:12px;font-weight:700;color:var(--cream-hi);letter-spacing:.01em;}
+.location-action-bar{display:flex;flex-wrap:wrap;gap:8px;}
+.loc-pill-btn{
+  display:inline-flex;align-items:center;gap:6px;
+  padding:7px 12px;border-radius:999px;
+  border:1px solid rgba(231,220,200,0.18);
+  background:linear-gradient(180deg,#1B2D52 0%,#101C36 100%);
+  color:var(--cream-hi);font-size:11px;font-weight:700;
+  cursor:pointer;text-decoration:none;
+  box-shadow:0 3px 10px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.14);
+  transition:transform 150ms ease,border-color 150ms ease,box-shadow 150ms ease;
+}
+.loc-pill-btn:hover:not(:disabled){transform:translateY(-1px);border-color:rgba(255,107,91,0.48);}
+.loc-pill-btn.primary{
+  border-color:rgba(255,107,91,0.55);
+  background:linear-gradient(180deg,#FF7E6F 0%,#D84B3E 100%);
+  color:#FFFAF2;
+  box-shadow:0 4px 12px rgba(255,107,91,0.32), inset 0 1px 0 rgba(255,255,255,0.38);
+}
+.loc-pill-btn:disabled{opacity:0.6;cursor:wait;}
+
+.gps-chip{
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;
+  padding:8px 12px;border-radius:11px;
+  background:rgba(75,214,165,0.11);border:1px solid rgba(75,214,165,0.3);
+  color:#8BE6C2;font-size:11px;
+}
+.gps-chip a{color:var(--gold);font-weight:700;text-decoration:underline;}
+
+.location-drawer{
+  padding:14px;border-radius:16px;
+  background:linear-gradient(180deg,#070D1A 0%,#0D162A 100%);
+  border:1px solid rgba(255,107,91,0.28);
+  box-shadow:var(--shadow-well), 0 16px 32px rgba(0,0,0,0.42);
+  display:grid;gap:10px;
+}
+.location-gps-bar{
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;
+  padding:10px 12px;border-radius:12px;
+  background:rgba(20,33,61,0.55);border:1px solid rgba(231,220,200,0.1);
+}
+.location-status-text{font-size:12px;color:var(--cream);line-height:1.45;max-width:520px;}
+.location-status-text.tone-success{color:#7AE2B9;}
+.location-status-text.tone-warning{color:#F6C478;}
+
+.location-map-pad{
+  width:100%;height:auto;border-radius:14px;
+  background:radial-gradient(circle at 50% 50%,#101D38 0%,#070D19 100%);
+  border:1px solid rgba(231,220,200,0.14);box-shadow:var(--shadow-well);
+  cursor:crosshair;display:block;
+}
+.loc-pad-zone{
+  fill:rgba(20,33,61,0.58);stroke:rgba(231,220,200,0.18);stroke-width:1.4;
+  transition:fill 160ms ease,stroke 160ms ease;
+}
+.loc-pad-zone:hover{fill:rgba(255,107,91,0.14);stroke:rgba(255,107,91,0.5);}
+.loc-pad-title{fill:var(--cream-hi);font-size:12px;font-weight:700;pointer-events:none;}
+.location-pin-group{pointer-events:none;}
+.location-pin-pulse{
+  fill:rgba(255,107,91,0.28);stroke:rgba(255,107,91,0.72);stroke-width:1.5;
+  animation:locPinPulse 1.8s ease-out infinite;
+}
+@keyframes locPinPulse{
+  0%{r:7;opacity:0.95;}
+  100%{r:22;opacity:0;}
+}
+body.reduce-motion .location-pin-pulse{animation:none;}
+
+.location-presets{
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:8px;
+}
+.location-preset-chip{
+  text-align:left;padding:9px 11px;border-radius:11px;
+  border:1px solid rgba(231,220,200,0.12);
+  background:linear-gradient(160deg,#15223E 0%,#0D1628 100%);
+  color:var(--cream);cursor:pointer;display:grid;gap:2px;
+  transition:border-color 140ms ease,transform 140ms ease;
+}
+.location-preset-chip span{
+  font-family:"Martian Mono",monospace;font-size:9px;color:var(--gold);
+  letter-spacing:0.08em;text-transform:uppercase;
+}
+.location-preset-chip strong{font-size:12px;font-weight:600;color:var(--cream-hi);}
+.location-preset-chip:hover{transform:translateY(-1px);border-color:rgba(255,107,91,0.48);}
+.location-preset-chip.active{
+  border-color:var(--coral);
+  background:linear-gradient(160deg,rgba(255,107,91,0.2),rgba(20,33,61,0.92));
+}
+.location-drawer-foot{display:flex;align-items:center;justify-content:space-between;padding-top:4px;}
+
 @media (max-width:1050px){
   .telemetry-grid{grid-template-columns:1fr;}
   .donut-layout{grid-template-columns:170px 1fr;}

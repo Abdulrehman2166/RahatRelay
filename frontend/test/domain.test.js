@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseSmsPayload, priorityBand, scoreTriage } from "../src/domain.js";
+import {
+  extractGpsCoords,
+  formatGpsLocation,
+  inferSectorFromPlace,
+  inferSectorFromPoint,
+  mergeGpsNotes,
+  parseSmsPayload,
+  priorityBand,
+  scoreTriage
+} from "../src/domain.js";
 
 test("triage explains medical, vulnerable-household, urgent, and household factors", () => {
   const result = scoreTriage({
@@ -50,4 +59,22 @@ test("SMS payload parser rejects malformed, overlong, and duplicate flags", () =
   assert.throws(() => parseSmsPayload(`RR#GULSHAN#5#MED,KID#NEED_WATER${"X".repeat(130)}`), /160 characters/);
   assert.throws(() => parseSmsPayload("RR#GULSHAN#5#MED,MED#NEED_WATER"), /no duplicates/);
   assert.throws(() => parseSmsPayload("RR#GULSHAN#31#MED#NEED_WATER"), /between 1 and 30/);
+});
+
+test("location picker helpers format GPS, infer sectors, and extract coordinates", () => {
+  assert.equal(inferSectorFromPoint(100, 50), "Sector A");
+  assert.equal(inferSectorFromPoint(500, 50), "Sector B");
+  assert.equal(inferSectorFromPoint(100, 200), "Sector C");
+  assert.equal(inferSectorFromPoint(500, 200), "Sector D");
+
+  assert.equal(inferSectorFromPlace("Street 4, Sector C, Lahore", "Sector A"), "Sector C");
+  assert.equal(inferSectorFromPlace("Canal Road", "Sector B"), "Sector B");
+
+  const formatted = formatGpsLocation(31.52037, 74.35874, 14, "Canal Road, Lahore");
+  assert.ok(formatted.length <= 80);
+  assert.ok(formatted.includes("Canal Road, Lahore"));
+
+  const merged = mergeGpsNotes("Water rising", 31.52037, 74.35874, 18);
+  assert.equal(merged, "Water rising [GPS: 31.52037, 74.35874 ±18m]");
+  assert.deepEqual(extractGpsCoords(merged), { lat: 31.52037, lng: 74.35874 });
 });

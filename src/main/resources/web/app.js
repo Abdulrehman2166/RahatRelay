@@ -467,6 +467,16 @@
     const presentation = statusPresentation[r.status];
     stamp.className = 'stamp ' + (presentation ? presentation.cls : 'pending');
     $('trackNote').textContent = r.notes ? ('Note: ' + r.notes) : 'No additional notes.';
+    const gpsCoords = extractGpsCoords(`${r.location || ''} ${r.notes || ''}`);
+    if ($('trackMapWrap') && $('trackMapLink')) {
+      if (gpsCoords) {
+        $('trackMapWrap').style.display = 'block';
+        $('trackMapLink').href = `https://www.openstreetmap.org/?mlat=${gpsCoords.lat}&mlon=${gpsCoords.lng}#map=16/${gpsCoords.lat}/${gpsCoords.lng}`;
+        $('trackMapLink').textContent = `Open pinned GPS (${gpsCoords.lat.toFixed(4)}, ${gpsCoords.lng.toFixed(4)}) ↗`;
+      } else {
+        $('trackMapWrap').style.display = 'none';
+      }
+    }
     // stepper
     const order = ['PENDING','ASSIGNED','ENROUTE','COMPLETED'];
     const terminalClosed = r.status === 'EXPIRED' || r.status === 'REJECTED';
@@ -707,6 +717,7 @@
       toast('Request submitted to command desk.', 'success');
       $('requestForm').reset();
       $('householdInput').value = 4;
+      resetLocationPickerState();
       previewPriority();
       await loadAll();
       showPage('tracker');
@@ -1243,10 +1254,278 @@
     });
   }
 
+  // -------------------- Interactive Location Picker & Current GPS --------------------
+  const LOCATION_PRESETS = [
+    { id: 'sec-a-school', area: 'Sector A', label: 'Street 4, near Govt School', x: 145, y: 58 },
+    { id: 'sec-a-canal', area: 'Sector A', label: 'Canal View Point', x: 235, y: 92 },
+    { id: 'sec-b-bridge', area: 'Sector B', label: 'Main Market Bridge', x: 420, y: 58 },
+    { id: 'sec-b-clinic', area: 'Sector B', label: 'Riverbank Clinic Gate', x: 520, y: 92 },
+    { id: 'sec-c-stand', area: 'Sector C', label: 'Highland Bus Stand', x: 145, y: 162 },
+    { id: 'sec-c-bakery', area: 'Sector C', label: 'City Bakery Relief Point', x: 235, y: 194 },
+    { id: 'sec-d-mosque', area: 'Sector D', label: 'Mosque Courtyard, Block D', x: 420, y: 162 },
+    { id: 'sec-d-pump', area: 'Sector D', label: 'Drainage Pumping Station', x: 520, y: 194 }
+  ];
+  let detectedGpsRecord = null;
+
+  function extractGpsCoords(text) {
+    const match = String(text || '').match(/(-?\d{1,2}\.\d{3,7})\s*,\s*(-?\d{1,3}\.\d{3,7})/);
+    if (!match) return null;
+    const lat = Number(match[1]);
+    const lng = Number(match[2]);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+    return { lat, lng };
+  }
+
+  function inferSectorFromPoint(x, y) {
+    const right = Number(x) >= 320;
+    const bottom = Number(y) >= 120;
+    if (!right && !bottom) return 'Sector A';
+    if (right && !bottom) return 'Sector B';
+    if (!right && bottom) return 'Sector C';
+    return 'Sector D';
+  }
+
+  function inferSectorFromPlace(placeText, fallbackArea) {
+    const match = String(placeText || '').toUpperCase().match(/SECTOR\s*([ABCD])\b/);
+    return match ? `Sector ${match[1]}` : (fallbackArea || 'Sector A');
+  }
+
+  function formatGpsLocation(lat, lng, accuracyMeters, placeName) {
+    const latStr = Number(lat).toFixed(5);
+    const lngStr = Number(lng).toFixed(5);
+    const shortCoords = `(${Number(lat).toFixed(4)}, ${Number(lng).toFixed(4)})`;
+    const cleanPlace = String(placeName || '').replace(/\s+/g, ' ').trim();
+    if (cleanPlace) {
+      const combined = `${cleanPlace} ${shortCoords}`;
+      if (combined.length <= 80) return combined;
+      const room = Math.max(12, 80 - shortCoords.length - 2);
+      return `${cleanPlace.slice(0, room).trim()}… ${shortCoords}`;
+    }
+    const acc = Number.isFinite(Number(accuracyMeters)) && Number(accuracyMeters) > 0
+      ? ` (±${Math.round(Number(accuracyMeters))}m)`
+      : '';
+    return `GPS ${latStr}, ${lngStr}${acc}`.slice(0, 80);
+  }
+
+  function mergeGpsNotes(existingNotes, lat, lng, accuracyMeters) {
+    const latStr = Number(lat).toFixed(5);
+    const lngStr = Number(lng).toFixed(5);
+    const acc = Number.isFinite(Number(accuracyMeters)) && Number(accuracyMeters) > 0
+      ? ` ±${Math.round(Number(accuracyMeters))}m`
+      : '';
+    const gpsTag = `[GPS: ${latStr}, ${lngStr}${acc}]`;
+    const stripped = String(existingNotes || '').replace(/\[GPS:[^\]]+\]/gi, '').replace(/\s+/g, ' ').trim();
+    if (!stripped) return gpsTag;
+    const joined = `${stripped} ${gpsTag}`;
+    return joined.length <= 400 ? joined : `${stripped.slice(0, Math.max(0, 399 - gpsTag.length)).trim()} ${gpsTag}`;
+  }
+
+  async function reverseGeocodeNominatim(lat, lng) {
+    if (!state.online) return '';
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 3500) : null;
+    try {
+      const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lng)}&zoom=16`;
+      const res = await fetch(url, { headers: { Accept: 'application/json' }, signal: controller?.signal });
+      if (!res.ok) return '';
+      const data = await res.json();
+      const addr = data?.address || {};
+      const primary = addr.road || addr.neighbourhood || addr.suburb || addr.village || addr.town || addr.hamlet || '';
+      const secondary = addr.city || addr.county || addr.state_district || '';
+      const joined = [primary, secondary].filter(Boolean).join(', ');
+      return joined || String(data?.display_name || '').split(',').slice(0, 2).join(', ').trim();
+    } catch {
+      return '';
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  function setPickerStatus(text, tone = '') {
+    const el = $('locationPickerStatus');
+    if (!el) return;
+    el.textContent = text;
+    el.className = 'location-status-text' + (tone ? ` tone-${tone}` : '');
+  }
+
+  function moveLocationPin(x, y, area) {
+    const pin = $('locationPinGroup');
+    if (pin) pin.setAttribute('transform', `translate(${Math.round(x)}, ${Math.round(y)})`);
+    if ($('activeLocationSector')) $('activeLocationSector').textContent = area || $('areaInput').value;
+  }
+
+  function renderLocationPresets() {
+    const list = $('locationPresetList');
+    if (!list) return;
+    const currentLoc = $('locationInput')?.value.trim() || '';
+    list.innerHTML = LOCATION_PRESETS.map(p => `
+      <button type="button" class="location-preset-chip ${currentLoc === p.label ? 'active' : ''}" data-preset-id="${esc(p.id)}">
+        <span>${esc(p.area)}</span>
+        <strong>${esc(p.label)}</strong>
+      </button>
+    `).join('');
+    qsa('[data-preset-id]', list).forEach(btn => {
+      btn.addEventListener('click', () => {
+        const preset = LOCATION_PRESETS.find(item => item.id === btn.dataset.presetId);
+        if (!preset) return;
+        $('locationInput').value = preset.label;
+        $('areaInput').value = preset.area;
+        moveLocationPin(preset.x, preset.y, preset.area);
+        setPickerStatus(`Selected ${preset.label} (${preset.area})`, 'success');
+        renderLocationPresets();
+      });
+    });
+  }
+
+  function toggleLocationDrawer(forceOpen) {
+    const drawer = $('locationPickerDrawer');
+    const toggleBtn = $('openLocationPickerBtn');
+    if (!drawer || !toggleBtn) return;
+    const nextOpen = typeof forceOpen === 'boolean' ? forceOpen : drawer.style.display === 'none';
+    drawer.style.display = nextOpen ? 'grid' : 'none';
+    toggleBtn.setAttribute('aria-expanded', String(nextOpen));
+    toggleBtn.innerHTML = nextOpen ? '<span aria-hidden="true">◎</span> Close location' : '<span aria-hidden="true">◎</span> Open location';
+    if (nextOpen) renderLocationPresets();
+  }
+
+  function setLocatingUi(busy) {
+    ['useCurrentLocationBtn', 'drawerDetectGpsBtn'].forEach(id => {
+      const btn = $(id);
+      if (!btn) return;
+      btn.disabled = busy;
+    });
+    if ($('useCurrentLocationBtn')) {
+      $('useCurrentLocationBtn').innerHTML = busy ? '<span aria-hidden="true">⌖</span> Detecting location…' : '<span aria-hidden="true">⌖</span> Use current location';
+    }
+    if ($('drawerDetectGpsBtn')) {
+      $('drawerDetectGpsBtn').textContent = busy ? 'Finding GPS…' : (detectedGpsRecord ? 'Refresh current location' : 'Select current location');
+    }
+  }
+
+  function applyDetectedGpsToForm() {
+    if (!detectedGpsRecord) return;
+    const currentArea = $('areaInput').value;
+    const nextArea = inferSectorFromPlace(detectedGpsRecord.placeName, currentArea);
+    $('locationInput').value = detectedGpsRecord.formatted;
+    $('areaInput').value = nextArea;
+    $('notesInput').value = mergeGpsNotes($('notesInput').value, detectedGpsRecord.lat, detectedGpsRecord.lng, detectedGpsRecord.accuracy);
+    renderLocationPresets();
+    toast('Current GPS location applied to your request.', 'success');
+  }
+
+  function detectCurrentLocation(openDrawerToo = false) {
+    if (openDrawerToo) toggleLocationDrawer(true);
+    if (!navigator.geolocation) {
+      toggleLocationDrawer(true);
+      setPickerStatus('Browser geolocation is unavailable here. Tap any sector on the pad or pick a landmark.', 'warning');
+      toast('Geolocation unavailable; pick a sector or landmark below.', 'warn');
+      return;
+    }
+    setLocatingUi(true);
+    setPickerStatus('Requesting current location permission from your device…');
+
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        const accuracy = pos.coords.accuracy;
+        const placeName = await reverseGeocodeNominatim(lat, lng);
+        const formatted = formatGpsLocation(lat, lng, accuracy, placeName);
+        const nextArea = inferSectorFromPlace(placeName, $('areaInput').value);
+
+        const fracX = Math.abs(Math.round(lng * 1000)) % 250;
+        const fracY = Math.abs(Math.round(lat * 1000)) % 88;
+        const secLetter = (nextArea.match(/([ABCD])$/) || [])[1] || 'A';
+        const baseOrigins = { A: [24, 16], B: [344, 16], C: [24, 134], D: [344, 134] };
+        const [bx, by] = baseOrigins[secLetter];
+
+        detectedGpsRecord = { lat, lng, accuracy, placeName, formatted };
+        $('locationInput').value = formatted;
+        $('areaInput').value = nextArea;
+        $('notesInput').value = mergeGpsNotes($('notesInput').value, lat, lng, accuracy);
+
+        if ($('gpsStatusChip') && $('gpsCoordText') && $('gpsOsmLink')) {
+          $('gpsStatusChip').style.display = 'flex';
+          $('gpsCoordText').innerHTML = `GPS lock: <strong>${lat.toFixed(5)}, ${lng.toFixed(5)}</strong>${accuracy ? ` (±${Math.round(accuracy)}m)` : ''}`;
+          $('gpsOsmLink').href = `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=16/${lat}/${lng}`;
+        }
+        if ($('applyGpsLocationBtn')) $('applyGpsLocationBtn').style.display = 'inline-flex';
+
+        moveLocationPin(bx + fracX, by + fracY, nextArea);
+        renderLocationPresets();
+        setLocatingUi(false);
+        setPickerStatus(
+          placeName ? `Current location selected: ${formatted}` : `Current GPS selected: ${lat.toFixed(5)}, ${lng.toFixed(5)}`,
+          'success'
+        );
+        toast('Current location selected and added to your request.', 'success');
+      },
+      (err) => {
+        setLocatingUi(false);
+        toggleLocationDrawer(true);
+        const reason = err?.code === 1
+          ? 'Location permission denied. Allow location in your browser bar or select a spot below.'
+          : err?.code === 3
+            ? 'GPS lookup timed out. Move near a window or select a spot below.'
+            : 'Could not read GPS signal. Tap any sector or landmark below.';
+        setPickerStatus(reason, 'warning');
+        toast(reason, 'warn');
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
+    );
+  }
+
+  function initLocationPicker() {
+    renderLocationPresets();
+    if ($('useCurrentLocationBtn')) $('useCurrentLocationBtn').addEventListener('click', () => detectCurrentLocation(false));
+    if ($('openLocationPickerBtn')) $('openLocationPickerBtn').addEventListener('click', () => toggleLocationDrawer());
+    if ($('closeLocationPickerBtn')) $('closeLocationPickerBtn').addEventListener('click', () => toggleLocationDrawer(false));
+    if ($('drawerDetectGpsBtn')) $('drawerDetectGpsBtn').addEventListener('click', () => detectCurrentLocation(true));
+    if ($('applyGpsLocationBtn')) $('applyGpsLocationBtn').addEventListener('click', applyDetectedGpsToForm);
+    if ($('areaInput')) {
+      $('areaInput').addEventListener('change', () => {
+        if ($('activeLocationSector')) $('activeLocationSector').textContent = $('areaInput').value;
+      });
+    }
+    if ($('locationInput')) {
+      $('locationInput').addEventListener('input', () => renderLocationPresets());
+    }
+    if ($('locationPadSvg')) {
+      $('locationPadSvg').addEventListener('click', (e) => {
+        const rect = $('locationPadSvg').getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const x = Math.max(16, Math.min(624, Math.round(((e.clientX - rect.left) / rect.width) * 640)));
+        const y = Math.max(16, Math.min(224, Math.round(((e.clientY - rect.top) / rect.height) * 240)));
+        const pickedArea = inferSectorFromPoint(x, y);
+        const label = `${pickedArea} Pin (${Math.round((x / 640) * 100)}%, ${Math.round((y / 240) * 100)}%)`;
+        $('locationInput').value = label;
+        $('areaInput').value = pickedArea;
+        moveLocationPin(x, y, pickedArea);
+        setPickerStatus(`Pinned ${label}`, 'success');
+        renderLocationPresets();
+      });
+    }
+  }
+
+  function resetLocationPickerState() {
+    detectedGpsRecord = null;
+    if ($('gpsStatusChip')) $('gpsStatusChip').style.display = 'none';
+    if ($('applyGpsLocationBtn')) $('applyGpsLocationBtn').style.display = 'none';
+    renderLocationPresets();
+  }
+
   // -------------------- Wiring / Init --------------------
   function bindEvents() {
+    initLocationPicker();
     $('requestForm').addEventListener('submit', submitRequest);
-    $('clearFormBtn').addEventListener('click', () => { $('requestForm').reset(); $('householdInput').value=4; $('formMessage').textContent=''; $('formMessage').className='form-message'; previewPriority(); });
+    $('clearFormBtn').addEventListener('click', () => {
+      $('requestForm').reset();
+      $('householdInput').value=4;
+      $('formMessage').textContent='';
+      $('formMessage').className='form-message';
+      resetLocationPickerState();
+      previewPriority();
+    });
     $('refreshStatusBtn').addEventListener('click', loadAll);
     $('refreshAuditBtn').addEventListener('click', loadAll);
     $('verifyLedgerBtn').addEventListener('click', verifyLedger);

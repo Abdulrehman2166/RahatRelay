@@ -331,7 +331,53 @@
                 <span class="muted small" id="draftStatus">Can be saved if internet drops</span>
               </div>
               <form id="requestForm" class="form-grid" novalidate>
-                <label class="field"><span>Where are you? <b class="req">*</b></span><input id="locationInput" required maxlength="80" placeholder="Street, village or nearby landmark" /></label>
+                <div class="field full location-field">
+                  <div class="location-header">
+                    <label for="locationInput">Where are you? <b class="req">*</b></label>
+                    <div class="location-action-bar">
+                      <button type="button" class="loc-pill-btn primary" id="useCurrentLocationBtn">
+                        <span aria-hidden="true">⌖</span> Use current location
+                      </button>
+                      <button type="button" class="loc-pill-btn" id="openLocationPickerBtn" aria-expanded="false">
+                        <span aria-hidden="true">◎</span> Open location
+                      </button>
+                    </div>
+                  </div>
+                  <input id="locationInput" required maxlength="80" placeholder="Street, village, nearby landmark — or tap Use current location" />
+                  <div class="gps-chip" id="gpsStatusChip" style="display:none">
+                    <span id="gpsCoordText"></span>
+                    <a id="gpsOsmLink" href="#" target="_blank" rel="noreferrer">View on OpenStreetMap ↗</a>
+                  </div>
+                  <div class="location-drawer" id="locationPickerDrawer" role="region" aria-label="Interactive location picker" style="display:none">
+                    <div class="location-gps-bar">
+                      <div class="location-status-text" id="locationPickerStatus">Open Location to detect GPS automatically, tap a sector on the pad, or pick a nearby landmark.</div>
+                      <div class="form-actions">
+                        <button type="button" class="loc-pill-btn primary" id="drawerDetectGpsBtn">Select current location</button>
+                        <button type="button" class="loc-pill-btn" id="applyGpsLocationBtn" style="display:none">Apply GPS to form</button>
+                      </div>
+                    </div>
+                    <p class="muted small" style="margin:2px 0 6px;">Click anywhere on the sector pad to drop a pin, or tap a nearby landmark chip:</p>
+                    <svg class="location-map-pad" id="locationPadSvg" viewBox="0 0 640 240" role="img" aria-label="Interactive Sector A to D pin selector">
+                      <rect class="loc-pad-zone" x="10" y="10" width="305" height="106" rx="14"></rect>
+                      <rect class="loc-pad-zone" x="325" y="10" width="305" height="106" rx="14"></rect>
+                      <rect class="loc-pad-zone" x="10" y="124" width="305" height="106" rx="14"></rect>
+                      <rect class="loc-pad-zone" x="325" y="124" width="305" height="106" rx="14"></rect>
+                      <text class="loc-pad-title" x="26" y="34">Sector A · North Low-lying</text>
+                      <text class="loc-pad-title" x="341" y="34">Sector B · River Bridge</text>
+                      <text class="loc-pad-title" x="26" y="148">Sector C · Highland Route</text>
+                      <text class="loc-pad-title" x="341" y="148">Sector D · Block D Drainage</text>
+                      <g class="location-pin-group" id="locationPinGroup" transform="translate(145, 58)">
+                        <circle r="15" class="location-pin-pulse"></circle>
+                        <circle r="6" fill="#FF6B5B" stroke="#F4EDE0" stroke-width="2"></circle>
+                      </g>
+                    </svg>
+                    <div class="location-presets" id="locationPresetList"></div>
+                    <div class="location-drawer-foot">
+                      <span class="muted small">Active sector: <strong id="activeLocationSector" style="color:var(--gold)">Sector A</strong></span>
+                      <button type="button" class="loc-pill-btn" id="closeLocationPickerBtn">Done</button>
+                    </div>
+                  </div>
+                </div>
                 <label class="field"><span>How many people need help? <b class="req">*</b></span><input id="householdInput" type="number" min="1" max="30" value="4" required /></label>
                 <label class="field"><span>Area / Sector</span>
                   <select id="areaInput"><option>Sector A</option><option>Sector B</option><option>Sector C</option><option>Sector D</option></select>
@@ -444,6 +490,9 @@
                   <div class="stepper-step" data-step="COMPLETED"><span class="stepper-dot"></span><span>Completed</span></div>
                 </div>
                 <div class="muted small" id="trackNote"></div>
+                <div style="margin-top:10px;display:none" id="trackMapWrap">
+                  <a class="loc-pill-btn" id="trackMapLink" href="#" target="_blank" rel="noreferrer">Open pinned GPS location ↗</a>
+                </div>
               </div>
             </div>
           </div>

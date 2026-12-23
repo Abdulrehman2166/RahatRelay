@@ -115,6 +115,101 @@ export function requestStatus(status) {
   return labels[status] || status || "Unknown";
 }
 
+export const LOCATION_PRESETS = [
+  { id: "sec-a-school", area: "Sector A", label: "Street 4, near Govt School", x: 145, y: 58 },
+  { id: "sec-a-canal", area: "Sector A", label: "Canal View Point", x: 235, y: 92 },
+  { id: "sec-b-bridge", area: "Sector B", label: "Main Market Bridge", x: 420, y: 58 },
+  { id: "sec-b-clinic", area: "Sector B", label: "Riverbank Clinic Gate", x: 520, y: 92 },
+  { id: "sec-c-stand", area: "Sector C", label: "Highland Bus Stand", x: 145, y: 162 },
+  { id: "sec-c-bakery", area: "Sector C", label: "City Bakery Relief Point", x: 235, y: 194 },
+  { id: "sec-d-mosque", area: "Sector D", label: "Mosque Courtyard, Block D", x: 420, y: 162 },
+  { id: "sec-d-pump", area: "Sector D", label: "Drainage Pumping Station", x: 520, y: 194 }
+];
+
+export function inferSectorFromPoint(x, y) {
+  const right = Number(x) >= 320;
+  const bottom = Number(y) >= 120;
+  if (!right && !bottom) return "Sector A";
+  if (right && !bottom) return "Sector B";
+  if (!right && bottom) return "Sector C";
+  return "Sector D";
+}
+
+export function inferSectorFromPlace(placeText, fallbackArea = "Sector A") {
+  const text = String(placeText || "").toUpperCase();
+  const match = text.match(/SECTOR\s*([ABCD])\b/);
+  if (match) return `Sector ${match[1]}`;
+  return fallbackArea || "Sector A";
+}
+
+export function formatGpsLocation(lat, lng, accuracyMeters, placeName = "") {
+  const latStr = Number(lat).toFixed(5);
+  const lngStr = Number(lng).toFixed(5);
+  const shortCoords = `(${Number(lat).toFixed(4)}, ${Number(lng).toFixed(4)})`;
+  const cleanPlace = String(placeName || "").replace(/\s+/g, " ").trim();
+  if (cleanPlace) {
+    const combined = `${cleanPlace} ${shortCoords}`;
+    if (combined.length <= 80) return combined;
+    const room = Math.max(12, 80 - shortCoords.length - 2);
+    return `${cleanPlace.slice(0, room).trim()}… ${shortCoords}`;
+  }
+  const acc = Number.isFinite(Number(accuracyMeters)) && Number(accuracyMeters) > 0
+    ? ` (±${Math.round(Number(accuracyMeters))}m)`
+    : "";
+  return `GPS ${latStr}, ${lngStr}${acc}`.slice(0, 80);
+}
+
+export function mergeGpsNotes(existingNotes, lat, lng, accuracyMeters) {
+  const latStr = Number(lat).toFixed(5);
+  const lngStr = Number(lng).toFixed(5);
+  const acc = Number.isFinite(Number(accuracyMeters)) && Number(accuracyMeters) > 0
+    ? ` ±${Math.round(Number(accuracyMeters))}m`
+    : "";
+  const gpsTag = `[GPS: ${latStr}, ${lngStr}${acc}]`;
+  const stripped = String(existingNotes || "")
+    .replace(/\[GPS:[^\]]+\]/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!stripped) return gpsTag;
+  const joined = `${stripped} ${gpsTag}`;
+  return joined.length <= 400 ? joined : `${stripped.slice(0, Math.max(0, 399 - gpsTag.length)).trim()} ${gpsTag}`;
+}
+
+export function extractGpsCoords(text) {
+  const match = String(text || "").match(/(-?\d{1,2}\.\d{3,7})\s*,\s*(-?\d{1,3}\.\d{3,7})/);
+  if (!match) return null;
+  const lat = Number(match[1]);
+  const lng = Number(match[2]);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+    return null;
+  }
+  return { lat, lng };
+}
+
+export async function reverseGeocodeNominatim(lat, lng, isOnline = true) {
+  if (!isOnline || typeof fetch !== "function") return "";
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  const timer = controller ? globalThis.setTimeout(() => controller.abort(), 3500) : null;
+  try {
+    const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lng)}&zoom=16`;
+    const response = await fetch(url, {
+      headers: { Accept: "application/json" },
+      signal: controller?.signal
+    });
+    if (!response.ok) return "";
+    const data = await response.json();
+    const addr = data?.address || {};
+    const primary = addr.road || addr.neighbourhood || addr.suburb || addr.village || addr.town || addr.hamlet || "";
+    const secondary = addr.city || addr.county || addr.state_district || "";
+    const joined = [primary, secondary].filter(Boolean).join(", ");
+    return joined || String(data?.display_name || "").split(",").slice(0, 2).join(", ").trim();
+  } catch {
+    return "";
+  } finally {
+    if (timer) globalThis.clearTimeout(timer);
+  }
+}
+
 export function mapPoint(area, index, resource = false) {
   const sector = String(area || "").toUpperCase().match(/(?:SECTOR\s*)?([ABCD])$/);
   const centers = {

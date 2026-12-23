@@ -11,6 +11,7 @@ import {
   Button,
   Card,
   GuideAccordion,
+  LocationPicker,
   Message,
   Metric,
   NeedDonutChart,
@@ -21,7 +22,7 @@ import {
   SituationMap,
   TrendChart
 } from "./components.jsx";
-import { parseSmsPayload, priorityBand, requestStatus, scoreTriage } from "./domain.js";
+import { extractGpsCoords, parseSmsPayload, priorityBand, requestStatus, scoreTriage } from "./domain.js";
 
 import floodIllustration from "../../src/main/resources/web/images/flood-response.jpg";
 import requestIllustration from "../../src/main/resources/web/images/request-help.jpg";
@@ -1132,7 +1133,22 @@ export default function App() {
                     <Card>
                       <div className="card-heading"><div><p className="eyebrow">NEW WAYBILL</p><h2>Your help request</h2></div><Badge tone="green">Saved if connection drops</Badge></div>
                       <form className="form-grid" onSubmit={submitRequest}>
-                        <label className="field field-wide"><span>Where are you? <b>*</b></span><input value={requestForm.location} maxLength={80} required placeholder="Street, village or nearby landmark" onChange={(event) => setRequestForm({ ...requestForm, location: event.target.value })} /></label>
+                        <LocationPicker
+                          location={requestForm.location}
+                          area={requestForm.area}
+                          notes={requestForm.notes}
+                          online={online}
+                          onLocationChange={(nextLocation) => setRequestForm((prev) => ({ ...prev, location: nextLocation }))}
+                          onSelectLocation={({ location: nextLoc, area: nextArea, notes: nextNotes }) =>
+                            setRequestForm((prev) => ({
+                              ...prev,
+                              location: nextLoc ?? prev.location,
+                              area: nextArea ?? prev.area,
+                              notes: nextNotes ?? prev.notes
+                            }))
+                          }
+                          onNotify={notify}
+                        />
                         <label className="field"><span>People needing help <b>*</b></span><input type="number" min="1" max="30" value={requestForm.householdSize} required onChange={(event) => setRequestForm({ ...requestForm, householdSize: Number(event.target.value) })} /></label>
                         <label className="field"><span>Area / sector</span><select value={requestForm.area} onChange={(event) => setRequestForm({ ...requestForm, area: event.target.value })}>{["Sector A", "Sector B", "Sector C", "Sector D"].map((area) => <option key={area}>{area}</option>)}</select></label>
                         <label className="field field-wide"><span>Main need</span><select value={requestForm.need} onChange={(event) => setRequestForm({ ...requestForm, need: event.target.value })}><option value="RESCUE">Help getting to safety</option><option value="MEDICAL">Medical help</option><option value="FOOD">Food or supplies</option><option value="SHELTER">A safe place to stay</option></select></label>
@@ -1207,7 +1223,24 @@ export default function App() {
                           ))}
                         </div>
                         <p className="muted">{currentTicket.notes || "No additional notes."}</p>
-                        <Button tone="outline" onClick={() => loadAll().catch(() => {})}>Refresh status</Button>
+                        {(() => {
+                          const gps = extractGpsCoords(`${currentTicket.location || ""} ${currentTicket.notes || ""}`);
+                          return (
+                            <div className="button-row">
+                              <Button tone="outline" onClick={() => loadAll().catch(() => {})}>Refresh status</Button>
+                              {gps && (
+                                <a
+                                  className="button button-glass"
+                                  href={`https://www.openstreetmap.org/?mlat=${gps.lat}&mlon=${gps.lng}#map=16/${gps.lat}/${gps.lng}`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                >
+                                  Open pinned GPS ({gps.lat.toFixed(4)}, {gps.lng.toFixed(4)}) ↗
+                                </a>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </>
                     )}
                   </Card>

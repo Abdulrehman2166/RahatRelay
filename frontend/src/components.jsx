@@ -1,6 +1,16 @@
 import { Accordion } from "@animate-ui/react/primitives/base-ui/accordion";
 import { motion } from "framer-motion";
-import { mapPoint, priorityBand } from "./domain.js";
+import { useState } from "react";
+import {
+  formatGpsLocation,
+  inferSectorFromPlace,
+  inferSectorFromPoint,
+  LOCATION_PRESETS,
+  mapPoint,
+  mergeGpsNotes,
+  priorityBand,
+  reverseGeocodeNominatim
+} from "./domain.js";
 
 export function Button({ tone = "solid", className = "", reduceMotion = false, ...props }) {
   return (
@@ -448,6 +458,240 @@ export function RadialGauge({ id, ratio, colorA, colorB, label, caption }) {
         </text>
       </svg>
       <span className="radial-caption">{caption}</span>
+    </div>
+  );
+}
+
+export function LocationPicker({
+  location,
+  area,
+  notes,
+  online,
+  onLocationChange,
+  onSelectLocation,
+  onNotify
+}) {
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [locating, setLocating] = useState(false);
+  const [gpsInfo, setGpsInfo] = useState(null);
+  const [statusMessage, setStatusMessage] = useState(
+    "Open Location to detect GPS automatically, tap a sector on the pad, or pick a nearby landmark."
+  );
+  const [statusTone, setStatusTone] = useState("neutral");
+  const [pin, setPin] = useState({ x: 145, y: 58, area: area || "Sector A" });
+
+  async function detectCurrentLocation(openDrawerToo = false) {
+    if (openDrawerToo) setDrawerOpen(true);
+    if (!navigator?.geolocation) {
+      setDrawerOpen(true);
+      setStatusTone("warning");
+      setStatusMessage("Browser geolocation is not available here. Tap a sector or landmark below.");
+      onNotify?.("Geolocation is unavailable on this browser; pick a sector or landmark below.", "warning");
+      return;
+    }
+
+    setLocating(true);
+    setStatusTone("neutral");
+    setStatusMessage("Requesting current location permission from your device…");
+
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        const accuracy = pos.coords.accuracy;
+        const placeName = await reverseGeocodeNominatim(lat, lng, online);
+        const formatted = formatGpsLocation(lat, lng, accuracy, placeName);
+        const nextArea = inferSectorFromPlace(placeName, area);
+        const nextNotes = mergeGpsNotes(notes, lat, lng, accuracy);
+
+        const fracX = Math.abs(Math.round(lng * 1000)) % 250;
+        const fracY = Math.abs(Math.round(lat * 1000)) % 88;
+        const sectorMatch = nextArea.match(/([ABCD])$/)?.[1] || "A";
+        const baseOrigins = { A: [24, 16], B: [344, 16], C: [24, 134], D: [344, 134] };
+        const [bx, by] = baseOrigins[sectorMatch];
+        const nextPin = { x: bx + fracX, y: by + fracY, area: nextArea };
+
+        const gpsRecord = { lat, lng, accuracy, placeName, formatted };
+        setGpsInfo(gpsRecord);
+        setPin(nextPin);
+        setLocating(false);
+        setStatusTone("success");
+        setStatusMessage(
+          placeName
+            ? `Current location selected: ${formatted}`
+            : `Current GPS selected: ${lat.toFixed(5)}, ${lng.toFixed(5)}${accuracy ? ` (±${Math.round(accuracy)}m)` : ""}`
+        );
+        onSelectLocation({ location: formatted, area: nextArea, notes: nextNotes });
+        onNotify?.("Current location selected and added to your request.");
+      },
+      (err) => {
+        setLocating(false);
+        setDrawerOpen(true);
+        setStatusTone("warning");
+        const reason =
+          err?.code === 1
+            ? "Location permission denied. Allow location in your browser bar or select a spot below."
+            : err?.code === 3
+              ? "GPS lookup timed out. Move near a window or pick a nearby spot below."
+              : "Could not read GPS signal. Tap any sector or landmark below.";
+        setStatusMessage(reason);
+        onNotify?.(reason, "warning");
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
+    );
+  }
+
+  function applyGpsRecord() {
+    if (!gpsInfo) {
+      detectCurrentLocation(true);
+      return;
+    }
+    const nextNotes = mergeGpsNotes(notes, gpsInfo.lat, gpsInfo.lng, gpsInfo.accuracy);
+    const nextArea = inferSectorFromPlace(gpsInfo.placeName, area);
+    onSelectLocation({ location: gpsInfo.formatted, area: nextArea, notes: nextNotes });
+    onNotify?.("Applied detected current GPS location.");
+  }
+
+  function handlePadClick(event) {
+    const svg = event.currentTarget;
+    const rect = svg.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const x = Math.max(16, Math.min(624, Math.round(((event.clientX - rect.left) / rect.width) * 640)));
+    const y = Math.max(16, Math.min(224, Math.round(((event.clientY - rect.top) / rect.height) * 240)));
+    const pickedArea = inferSectorFromPoint(x, y);
+    const label = `${pickedArea} Pin (${Math.round((x / 640) * 100)}%, ${Math.round((y / 240) * 100)}%)`;
+    setPin({ x, y, area: pickedArea });
+    setStatusTone("success");
+    setStatusMessage(`Pinned ${label}`);
+    onSelectLocation({ location: label, area: pickedArea });
+  }
+
+  function pickPreset(preset) {
+    setPin({ x: preset.x, y: preset.y, area: preset.area });
+    setStatusTone("success");
+    setStatusMessage(`Selected ${preset.label} (${preset.area})`);
+    onSelectLocation({ location: preset.label, area: preset.area });
+  }
+
+  return (
+    <div className="field field-wide location-field">
+      <div className="location-header">
+        <label htmlFor="resident-location-input">Where are you? <b>*</b></label>
+        <div className="location-action-bar">
+          <button
+            type="button"
+            className="loc-pill-btn primary"
+            onClick={() => detectCurrentLocation(false)}
+            disabled={locating}
+          >
+            <span aria-hidden="true">⌖</span>
+            {locating ? "Detecting location…" : "Use current location"}
+          </button>
+          <button
+            type="button"
+            className="loc-pill-btn"
+            aria-expanded={drawerOpen}
+            onClick={() => setDrawerOpen((value) => !value)}
+          >
+            <span aria-hidden="true">◎</span>
+            {drawerOpen ? "Close location" : "Open location"}
+          </button>
+        </div>
+      </div>
+
+      <input
+        id="resident-location-input"
+        value={location}
+        maxLength={80}
+        required
+        placeholder="Street, village, nearby landmark — or tap Use current location"
+        onChange={(event) => onLocationChange(event.target.value)}
+      />
+
+      {gpsInfo && (
+        <div className="gps-chip">
+          <span>
+            GPS lock: <strong>{gpsInfo.lat.toFixed(5)}, {gpsInfo.lng.toFixed(5)}</strong>
+            {gpsInfo.accuracy ? ` (±${Math.round(gpsInfo.accuracy)}m)` : ""}
+          </span>
+          <a
+            href={`https://www.openstreetmap.org/?mlat=${gpsInfo.lat}&mlon=${gpsInfo.lng}#map=16/${gpsInfo.lat}/${gpsInfo.lng}`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            View on OpenStreetMap ↗
+          </a>
+        </div>
+      )}
+
+      {drawerOpen && (
+        <div className="location-drawer" role="region" aria-label="Interactive location picker">
+          <div className="location-gps-bar">
+            <div className={`location-status-text tone-${statusTone}`}>{statusMessage}</div>
+            <div className="button-row">
+              <button
+                type="button"
+                className="loc-pill-btn primary"
+                onClick={() => detectCurrentLocation(true)}
+                disabled={locating}
+              >
+                {locating ? "Finding GPS…" : gpsInfo ? "Refresh current location" : "Select current location"}
+              </button>
+              {gpsInfo && (
+                <button type="button" className="loc-pill-btn" onClick={applyGpsRecord}>
+                  Apply GPS to form
+                </button>
+              )}
+            </div>
+          </div>
+
+          <p className="muted small" style={{ margin: "2px 0 8px" }}>
+            Click anywhere on the sector pad to drop a pin, or tap a nearby landmark chip:
+          </p>
+
+          <svg
+            className="location-map-pad"
+            viewBox="0 0 640 240"
+            role="img"
+            aria-label="Interactive Sector A to D pin selector"
+            onClick={handlePadClick}
+          >
+            <rect className="loc-pad-zone" x="10" y="10" width="305" height="106" rx="14" />
+            <rect className="loc-pad-zone" x="325" y="10" width="305" height="106" rx="14" />
+            <rect className="loc-pad-zone" x="10" y="124" width="305" height="106" rx="14" />
+            <rect className="loc-pad-zone" x="325" y="124" width="305" height="106" rx="14" />
+            <text className="loc-pad-title" x="26" y="34">Sector A · North Low-lying</text>
+            <text className="loc-pad-title" x="341" y="34">Sector B · River Bridge</text>
+            <text className="loc-pad-title" x="26" y="148">Sector C · Highland Route</text>
+            <text className="loc-pad-title" x="341" y="148">Sector D · Block D Drainage</text>
+            <g className="location-pin-group" transform={`translate(${pin.x}, ${pin.y})`}>
+              <circle r="15" className="location-pin-pulse" />
+              <circle r="6" fill="#FF6B5B" stroke="#F4EDE0" strokeWidth="2" />
+            </g>
+          </svg>
+
+          <div className="location-presets">
+            {LOCATION_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                className={`location-preset-chip ${location === preset.label ? "active" : ""}`}
+                onClick={() => pickPreset(preset)}
+              >
+                <span>{preset.area}</span>
+                <strong>{preset.label}</strong>
+              </button>
+            ))}
+          </div>
+
+          <div className="location-drawer-foot">
+            <span className="muted small">Active sector: <strong style={{ color: "var(--gold)" }}>{area}</strong></span>
+            <button type="button" className="loc-pill-btn" onClick={() => setDrawerOpen(false)}>
+              Done
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
