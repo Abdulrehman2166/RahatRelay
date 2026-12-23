@@ -10,14 +10,22 @@ import java.util.UUID;
 
 public class Main {
     public static void main(String[] args) throws Exception {
-        int port = args.length > 0 ? Integer.parseInt(args[0]) : 8080;
-        Database db = new Database("rahatrelay.db");
+        String portEnv = System.getenv("PORT");
+        int port = args.length > 0 ? Integer.parseInt(args[0])
+                : (portEnv != null && !portEnv.isBlank() ? Integer.parseInt(portEnv.trim()) : 8080);
+        String hostEnv = System.getenv("HOST");
+        String host = (hostEnv != null && !hostEnv.isBlank()) ? hostEnv.trim()
+                : (portEnv != null && !portEnv.isBlank() ? "0.0.0.0" : "127.0.0.1");
+        String dbEnv = System.getenv("DB_PATH");
+        String dbPath = (dbEnv != null && !dbEnv.isBlank()) ? dbEnv.trim() : "rahatrelay.db";
+
+        Database db = new Database(dbPath);
         db.init();
         seed(db);
 
-        ApiServer server = new ApiServer(port, db);
+        ApiServer server = new ApiServer(host, port, db, dbPath);
         server.start();
-        System.out.println("RahatRelay server running on http://localhost:" + server.port());
+        System.out.println("RahatRelay server running on http://" + host + ":" + server.port() + " (db=" + dbPath + ")");
         System.out.println("Press Ctrl+C to stop.");
     }
 

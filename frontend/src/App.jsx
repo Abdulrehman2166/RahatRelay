@@ -13,9 +13,13 @@ import {
   GuideAccordion,
   Message,
   Metric,
+  NeedDonutChart,
   PageHeading,
+  RadialGauge,
   SectionTitle,
-  SituationMap
+  SectorLoadBars,
+  SituationMap,
+  TrendChart
 } from "./components.jsx";
 import { parseSmsPayload, priorityBand, requestStatus, scoreTriage } from "./domain.js";
 
@@ -31,6 +35,14 @@ import settingsIllustration from "../../src/main/resources/web/images/display-se
 
 const OUTBOX_KEY = "rahatrelay_outbox_v1";
 const LAST_TICKET_KEY = "rr_last_ticket_id";
+const API_BASE_KEY = "rr_api_base";
+
+function normalizeApiBase(raw) {
+  const value = String(raw || "").trim().replace(/\/+$/, "");
+  if (!value) return "";
+  if (!/^https?:\/\/[^/\s]+/i.test(value)) return "";
+  return value;
+}
 const PAGE_TITLES = {
   home: "Home",
   resident: "Request help",
@@ -197,6 +209,16 @@ export default function App() {
   const [assignMessage, setAssignMessage] = useState(null);
   const [recommendationMessage, setRecommendationMessage] = useState("");
   const [fontStatuses, setFontStatuses] = useState({});
+  const [apiBase, setApiBase] = useState(
+    () => normalizeApiBase(localStorage.getItem(API_BASE_KEY) || import.meta.env.VITE_API_BASE_URL || "")
+  );
+  const [backendInput, setBackendInput] = useState(
+    () => normalizeApiBase(localStorage.getItem(API_BASE_KEY) || import.meta.env.VITE_API_BASE_URL || "")
+  );
+  const [dbHealth, setDbHealth] = useState(null);
+  const [connectionNotice, setConnectionNotice] = useState(null);
+  const authTokenRef = useRef(auth.token);
+  authTokenRef.current = auth.token;
 
   const isSignedIn = Boolean(auth.token && auth.username);
   const hasPermission = useCallback(
@@ -208,18 +230,30 @@ export default function App() {
   const canVerify = isSignedIn && hasPermission("audit.verify");
   const canRunSurge = isSignedIn && hasPermission("demo.surge");
 
+  const apiUrl = useCallback(
+    (path) => (apiBase ? `${apiBase}${path}` : path),
+    [apiBase]
+  );
+
   const api = useCallback(async (path, options = {}) => {
     const headers = { Accept: "application/json", ...(options.headers || {}) };
     if (options.body && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
-    if (auth.token) headers.Authorization = `Bearer ${auth.token}`;
-    const response = await fetch(path, { ...options, headers });
+    if (authTokenRef.current) headers.Authorization = `Bearer ${authTokenRef.current}`;
+    const response = await fetch(apiUrl(path), { ...options, headers });
     const text = await response.text();
-    const data = text ? JSON.parse(text) : {};
+    let data = {};
+    if (text) {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        throw new Error(`Unexpected non-JSON response (${response.status})`);
+      }
+    }
     if (!response.ok) {
       throw new Error(data.error || `Request failed (${response.status})`);
     }
     return data;
-  }, [auth.token]);
+  }, [apiUrl]);
 
   const notify = useCallback((message, tone = "success") => {
     const id = createId();
@@ -283,23 +317,54 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
-    loadAll().catch(() => {});
+    let source = null;
+    let pollTimer = null;
 
-    const source = new EventSource("/api/events");
-    source.addEventListener("update", () => {
-      if (!active) return;
-      setLive(true);
-      loadAll().catch(() => {});
-      refreshSurgeStatus();
-    });
-    source.onopen = () => setLive(true);
-    source.onerror = () => setLive(false);
+    async function bootstrap() {
+      try {
+        const [health] = await Promise.all([
+          api("/api/health").catch(() => null),
+          loadAll()
+        ]);
+        if (!active) return;
+        if (health) {
+          setDbHealth(health);
+          setLive(true);
+        }
+        if (health && health.sseSupported === false) {
+          pollTimer = window.setInterval(() => {
+            if (document.visibilityState === "visible") {
+              loadAll().catch(() => {});
+            }
+          }, 12000);
+        } else {
+          source = new EventSource(apiUrl("/api/events"));
+          source.addEventListener("update", () => {
+            if (!active) return;
+            setLive(true);
+            loadAll().catch(() => {});
+            refreshSurgeStatus();
+          });
+          source.onopen = () => {
+            if (active) setLive(true);
+          };
+          source.onerror = () => {
+            if (active) setLive(false);
+          };
+        }
+      } catch {
+        if (active) setLive(false);
+      }
+    }
+
+    bootstrap();
 
     return () => {
       active = false;
-      source.close();
+      if (source) source.close();
+      if (pollTimer) window.clearInterval(pollTimer);
     };
-  }, [loadAll, refreshSurgeStatus]);
+  }, [api, apiUrl, loadAll, refreshSurgeStatus]);
 
   useEffect(() => {
     if (!auth.token) return;
@@ -416,6 +481,37 @@ export default function App() {
   const completedCount = requests.filter((request) => request.status === "COMPLETED").length;
   const freeResourceCount = resources.filter((resource) => resource.available).length;
   const foodBoxCount = donations.reduce((total, donation) => total + Number(donation.remainingBoxes || 0), 0);
+  const totalFoodBoxes = donations.reduce(
+    (total, donation) => total + Number(donation.totalBoxes || donation.remainingBoxes || 0),
+    0
+  );
+  const dbLabel = dbHealth?.database?.label || (live ? "Connected" : "Checking DB…");
+
+  async function saveBackendConnection(event) {
+    event.preventDefault();
+    const trimmed = backendInput.trim().replace(/\/+$/, "");
+    if (trimmed && !/^https?:\/\/[^/\s]+/i.test(trimmed)) {
+      setConnectionNotice({ tone: "error", text: "Enter a valid http:// or https:// server URL (or leave empty for built-in Vercel API)." });
+      return;
+    }
+    try {
+      if (trimmed) {
+        localStorage.setItem(API_BASE_KEY, trimmed);
+      } else {
+        localStorage.removeItem(API_BASE_KEY);
+      }
+      localStorage.removeItem("rr_token");
+      setAuth({ token: "", username: "", role: "", permissions: [] });
+      setApiBase(trimmed);
+      setConnectionNotice({
+        tone: "success",
+        text: trimmed ? `Switched backend target to ${trimmed}.` : "Using built-in /api database endpoint."
+      });
+      notify("Backend connection target updated.");
+    } catch (err) {
+      setConnectionNotice({ tone: "error", text: err.message });
+    }
+  }
 
   function navigate(nextPage) {
     if (!(nextPage in PAGE_TITLES)) return;
@@ -876,9 +972,9 @@ export default function App() {
         </nav>
 
         <div className="sidebar-bottom">
-          <div className={`sidebar-connection ${live ? "connected" : ""}`}>
+          <div className={`sidebar-connection ${live ? "connected" : ""}`} title={dbLabel}>
             <span className="connection-dot" />
-            <span>{live ? "Live desk connected" : "Local demo"}</span>
+            <span>{live ? dbLabel : "Connecting DB…"}</span>
           </div>
           <button
             type="button"
@@ -889,7 +985,9 @@ export default function App() {
             <span className="toggle-track"><i /></span>
             Reduce motion
           </button>
-          <span className="sidebar-footnote">No external services · no API keys</span>
+          <span className="sidebar-footnote">
+            {dbHealth?.database?.persistent ? "Persistent DB active" : "Vercel / Local API"}
+          </span>
         </div>
       </aside>
 
@@ -959,6 +1057,23 @@ export default function App() {
                     <Metric label="Assigned" value={assignedCount} detail="teams in progress" />
                     <Metric label="Teams free" value={freeResourceCount} detail={`of ${resources.length} resources`} />
                     <Metric label="Food boxes" value={foodBoxCount} detail="available to share" />
+                  </section>
+
+                  <section className="telemetry-grid" aria-label="Live operations graphs">
+                    <Card className="chart-card">
+                      <div className="card-heading">
+                        <div><p className="eyebrow">LIVE TELEMETRY · AUTO-UPDATING</p><h2>Request Volume &amp; Priority Curve</h2></div>
+                        <Badge tone="navy">{dbHealth?.mode === "java" ? "SSE LIVE" : "DB SYNCED"}</Badge>
+                      </div>
+                      <TrendChart requests={requests} />
+                    </Card>
+                    <Card className="chart-card">
+                      <div className="card-heading">
+                        <div><p className="eyebrow">DISTRIBUTION</p><h2>Needs Breakdown</h2></div>
+                        <Badge tone="coral">{requests.length} tickets</Badge>
+                      </div>
+                      <NeedDonutChart requests={requests} />
+                    </Card>
                   </section>
 
                   <div className="content-grid two-to-one">
@@ -1118,6 +1233,40 @@ export default function App() {
                     <Metric label="Offline outbox" value={outbox.length} detail="waiting to sync" />
                   </div>
 
+                  <section className="telemetry-grid compact-telemetry" aria-label="Sector load and readiness gauges">
+                    <Card className="chart-card">
+                      <div className="card-heading">
+                        <div><p className="eyebrow">LIVE ZONE LOAD</p><h2>Requests by Sector</h2></div>
+                        <Badge tone="navy">Dynamic bars</Badge>
+                      </div>
+                      <SectorLoadBars requests={requests} />
+                    </Card>
+                    <Card className="chart-card">
+                      <div className="card-heading">
+                        <div><p className="eyebrow">INSTRUMENT PANEL</p><h2>Fleet &amp; Supply Readiness</h2></div>
+                        <Badge tone="green">Real-time</Badge>
+                      </div>
+                      <div className="gauge-duo">
+                        <RadialGauge
+                          id="fleet"
+                          ratio={resources.length ? freeResourceCount / resources.length : 0}
+                          colorA="#FF6B5B"
+                          colorB="#E0A96D"
+                          label={`${freeResourceCount}/${resources.length}`}
+                          caption="Fleet Ready"
+                        />
+                        <RadialGauge
+                          id="supply"
+                          ratio={totalFoodBoxes ? foodBoxCount / totalFoodBoxes : 0}
+                          colorA="#44DFD0"
+                          colorB="#E0A96D"
+                          label={`${foodBoxCount} boxes`}
+                          caption="Food Reserve"
+                        />
+                      </div>
+                    </Card>
+                  </section>
+
                   <Card className="surge-card">
                     <div className="surge-copy"><p className="eyebrow">OPTIONAL EXHIBITION DEMO</p><h2>Crisis surge simulation</h2><p>Adds a wave of varied requests over about 15 seconds. Existing records are kept; this is not a real incident.</p></div>
                     <div className="surge-controls">
@@ -1214,9 +1363,38 @@ export default function App() {
                     <Card>
                       <p className="eyebrow">CURRENT SESSION</p><h2>{isSignedIn ? `Welcome, ${auth.username}` : "You are browsing as a guest."}</h2>
                       <div className="session-facts"><div><span>Status</span><strong>{isSignedIn ? "Signed in" : "Not signed in"}</strong></div><div><span>Role</span><strong>{auth.role || "—"}</strong></div><div><span>Permissions</span><strong>{auth.permissions.length ? auth.permissions.join(", ") : "Submit requests, view public dashboard"}</strong></div></div>
-                      <div className="role-explainer"><h3>Access depends on your role</h3><p><strong>Guest</strong> can submit and track a request.</p><p><strong>Coordinator</strong> can assign resources and claim supplies.</p><p><strong>Admin</strong> can run the demo and use protected audit tools.</p><p>Java checks permissions at the API boundary for every protected action.</p></div>
+                      <div className="role-explainer"><h3>Access depends on your role</h3><p><strong>Guest</strong> can submit and track a request.</p><p><strong>Coordinator</strong> can assign resources and claim supplies.</p><p><strong>Admin</strong> can run the demo and use protected audit tools.</p><p>Permissions are verified server-side at the API boundary for every protected action.</p></div>
                     </Card>
                   </div>
+
+                  <Card>
+                    <div className="card-heading">
+                      <div><p className="eyebrow">DATABASE &amp; API CONNECTION</p><h2>Connected storage backend</h2></div>
+                      <Badge tone={dbHealth?.database?.persistent ? "green" : "amber"}>
+                        {dbHealth?.database?.label || (live ? "Connected" : "Offline")}
+                      </Badge>
+                    </div>
+                    <div className="session-facts">
+                      <div><span>API mode</span><strong>{dbHealth?.mode === "java" ? "Java 21 HTTP Server" : "Vercel Serverless API"}</strong></div>
+                      <div><span>Database driver</span><strong>{dbHealth?.database?.driver || "checking…"}</strong></div>
+                      <div><span>Persistence</span><strong>{dbHealth?.database?.persistent ? "Permanent database" : "Temporary /tmp SQLite (add DATABASE_URL or TURSO_DATABASE_URL in Vercel for permanent storage)"}</strong></div>
+                    </div>
+                    <form className="form-grid" onSubmit={saveBackendConnection}>
+                      <label className="field field-wide">
+                        <span>Optional external Java server URL <small>Leave blank to use built-in /api + database</small></span>
+                        <input
+                          value={backendInput}
+                          placeholder="https://your-java-backend.onrender.com (leave blank for default)"
+                          onChange={(event) => setBackendInput(event.target.value)}
+                        />
+                      </label>
+                      <div className="field-wide button-row">
+                        <Button type="submit">Apply endpoint</Button>
+                        <Button type="button" tone="outline" onClick={() => { setBackendInput(""); localStorage.removeItem(API_BASE_KEY); localStorage.removeItem("rr_token"); setAuth({ token: "", username: "", role: "", permissions: [] }); setApiBase(""); setConnectionNotice({ tone: "success", text: "Reset to built-in /api endpoint." }); }}>Use default /api</Button>
+                      </div>
+                      <div className="field-wide"><Message tone={connectionNotice?.tone}>{connectionNotice?.text}</Message></div>
+                    </form>
+                  </Card>
                 </div>
               )}
 

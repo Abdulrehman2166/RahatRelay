@@ -7,15 +7,17 @@
     "dev": "node ./node_modules/vite/bin/vite.js --config frontend/vite.config.js --host 127.0.0.1",
     "build": "node ./node_modules/vite/bin/vite.js build --config frontend/vite.config.js",
     "preview": "node ./node_modules/vite/bin/vite.js preview --config frontend/vite.config.js --host 127.0.0.1",
-    "test": "node --test frontend/test/*.test.js"
+    "test": "node --test frontend/test/*.test.js api/test/*.test.js"
   },
   "dependencies": {
     "@animate-ui/react": "2.5.2",
     "@base-ui/react": "1.10.0",
     "framer-motion": "15.0.3",
     "motion": "15.0.3",
+    "pg": "^8.23.1",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "sql.js": "^1.17.0"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "6.4.0",

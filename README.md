@@ -46,6 +46,17 @@ Open **http://127.0.0.1:5173**. Vite proxies `/api` and `/api/events` to the loc
 
 The preview uses React, Animate UI's Base UI accordion primitive, and locally bundled Motion/Framer Motion animations. VengeanceUI-style animated navigation and Uiverse-style interaction cues are implemented as local adaptations rather than remote imports. ForgeUI targets Vue and UI Lora targets React Native/Expo, so they are not browser-React dependencies. The Animate UI license notice is included in the static build.
 
+### Vercel deployment & database connection
+
+When deployed on Vercel, [vercel.json](vercel.json) builds `frontend/dist` and routes all `/api/*` requests to the serverless handler in [api/index.js](api/index.js), which auto-selects a database driver in this priority order:
+
+1. **External Java backend proxy** (`RAHATRELAY_BACKEND_URL`): forwards `/api/*` directly to your hosted Java 21 server (`Dockerfile` included; `Main.java` reads `PORT`, `HOST`, and `DB_PATH`).
+2. **PostgreSQL (permanent cloud DB)** (`DATABASE_URL`, `POSTGRES_URL`, `POSTGRES_PRISMA_URL`, `POSTGRES_URL_NON_POOLING`, or `NEON_DATABASE_URL`): connects via `pg` (Neon, Supabase, Vercel Postgres) with schema auto-creation, seeding, transactional assignment/claims, and advisory-locked audit hash chaining.
+3. **Turso / libSQL (permanent cloud SQLite)** (`TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN`): connects via the libSQL HTTPS pipeline API.
+4. **Automatic SQLite fallback (zero-config)**: uses `node:sqlite` or bundled inline `sql.js` WebAssembly (`/tmp/rahatrelay.db` on Vercel, or `RAHATRELAY_DB_PATH` locally). Note that `/tmp` on Vercel is ephemeral across cold starts unless you attach Postgres or Turso in Vercel Project → Settings → Environment Variables.
+
+You can also inspect the live connected driver and persistence status in the UI under **Team account → Connected storage backend**, or override the backend URL in-browser if hosting the Java server separately.
+
 ### Demo accounts (seeded on startup)
 
 | Username | Password | Role | Can do |
@@ -181,7 +192,7 @@ Live browser tip: keep the Logbook open in one tab while you click in another �
 
 - `mvn test` → **56 tests, 0 failures, 0 errors** (BUILD SUCCESS).
 - `node --check src/main/resources/web/app.js` → OK.
-- `npm test` → **4 tests, 0 failures** (pass).
+- `npm test` → **7 tests, 0 failures** (pass — covers frontend domain rules + Vercel serverless DB/API lifecycle on both `node:sqlite` and `sql.js`).
 - `npm run build` → built `frontend/dist` cleanly.
 
 ### Honest notes

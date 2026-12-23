@@ -47,10 +47,16 @@ public class ApiServer {
     private final CrisisSurgeService crisisSurgeService;
     private final EventBus<String> events;
     private final SseHub sse = new SseHub();
+    private final String dbPath;
     private static final java.time.Duration SESSION_LIFETIME = java.time.Duration.ofHours(8);
 
     public ApiServer(int port, Database db) throws IOException {
+        this("127.0.0.1", port, db, "rahatrelay.db");
+    }
+
+    public ApiServer(String host, int port, Database db, String dbPath) throws IOException {
         this.db = db;
+        this.dbPath = (dbPath == null || dbPath.isBlank()) ? "rahatrelay.db" : dbPath;
         this.requestRepo = new SqliteRequestRepository(db);
         this.resourceRepo = new SqliteResourceRepository(db);
         this.donationRepo = new SqliteDonationRepository(db);
@@ -83,7 +89,7 @@ public class ApiServer {
 
         events.subscribe(msg -> sse.broadcast("update", JsonUtil.obj(Map.of("message", msg, "at", Instant.now().toString()))));
 
-        server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
+        server = HttpServer.create(new InetSocketAddress((host == null || host.isBlank()) ? "127.0.0.1" : host, port), 0);
         executor = java.util.concurrent.Executors.newCachedThreadPool();
         server.setExecutor(executor);
         server.createContext("/api/health", this::health);
@@ -119,7 +125,18 @@ public class ApiServer {
     private void health(HttpExchange ex) throws IOException {
         if ("OPTIONS".equalsIgnoreCase(ex.getRequestMethod())) { sendJson(ex, 204, Map.of("ok", true)); return; }
         if (!"GET".equals(ex.getRequestMethod())) { sendJson(ex, 405, errorMap("Method not allowed", "Method not allowed")); return; }
-        sendJson(ex, 200, Map.of("ok", true, "service", "RahatRelay"));
+        Map<String, Object> dbInfo = new LinkedHashMap<>();
+        dbInfo.put("driver", "sqlite");
+        dbInfo.put("persistent", true);
+        dbInfo.put("label", "SQLite (Java 21)");
+        dbInfo.put("path", dbPath);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("ok", true);
+        out.put("service", "RahatRelay");
+        out.put("mode", "java");
+        out.put("sseSupported", true);
+        out.put("database", dbInfo);
+        sendJson(ex, 200, out);
     }
 
     private void requests(HttpExchange ex) throws IOException {
