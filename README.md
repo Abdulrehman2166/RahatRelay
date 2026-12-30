@@ -94,13 +94,13 @@ The UI hides the parts of the left-rail navigation a role may not use, so a Gues
 |---|---|---|
 | Home, Request help, Track request | (public) | everyone |
 | Home help & brands | (public) | everyone |
-| How to use, Account, Display settings | (public) | everyone |
+| How to use, Sign in / account | (public) | everyone |
 | **Dispatch requests** (`command`) | `requests.assign` | COORDINATOR, AGENCY_ADMIN, ADMIN, SUPER_ADMIN |
 | **Food & supplies** (`relief`) | `donations.claim` / `donations.manage` / `donations.create` | DONOR, SHELTER_MANAGER, COORDINATOR, AGENCY_ADMIN, ADMIN, SUPER_ADMIN |
 | **Activity record** (`logbook`) | `audit.read` | COORDINATOR, AGENCY_ADMIN, AUDITOR, ADMIN, SUPER_ADMIN |
 | **Provider portal** (`provider`) | `listings.create` / `home.requests.manage` | PROVIDER, COORDINATOR, AGENCY_ADMIN, ADMIN, SUPER_ADMIN |
 
-So a Guest / Resident / Volunteer sees only the public pages (Community, Home help, Help & settings groups); a Donor additionally sees Food & supplies; a Provider additionally sees the Provider portal; an Auditor additionally sees the Activity record; a Coordinator/Admin sees all four staff desks. If the current page becomes inaccessible (for example after signing out), the UI returns to Home automatically. Buttons inside a visible page (assign, claim, verify, crisis surge, listing approval) stay individually disabled unless the exact permission is held.
+So a Guest / Resident / Volunteer sees only the public pages (**Get help** and **More** groups — six clean navigation items); a Donor additionally sees Food & supplies; a Provider additionally sees the Provider portal; an Auditor additionally sees the Activity record; a Coordinator/Admin sees all four staff desks under **Response desk**. If the current page becomes inaccessible (for example after signing out), the UI returns to Home automatically. Buttons inside a visible page (assign, claim, verify, crisis surge, listing approval) stay individually disabled unless the exact permission is held.
 
 Identity APIs currently available:
 
@@ -185,7 +185,7 @@ The browser UI runs the same offline trilingual rules without needing the traine
 
 | Page (left rail) | What it does | How to use it |
 |---|---|---|
-| **Chart (home)** | Landing page + live mission snapshot | Read the problem/solution and the 4-step flow. Watch the KPI tiles, tide gauge and activity feed update live. `Add sample requests` inserts sample requests. `Submit Request Ticket` / `Open Command Table` jump to those pages. |
+| **Home** | Focused landing page | Read the safety notice, use the hero actions (**I need help now**, **Track my request**, **Speak to Rahat AI**), and scroll through the animated 5-chapter story that links to relief and year-round home help. |
 | **Resident** | Create a rescue ticket | Enter a landmark, household size, area, need and vulnerability flags. The priority preview explains the backend triage factors. Submit to get a UUID ticket. If offline (or the server is unreachable), the ticket is saved in the browser outbox. |
 | **Tracker** | Waybill-style ticket status | Shows the latest ticket from this browser (persisted in `localStorage`) with Received → Assigned → En route → Completed steps, assigned team, and its priority/status. |
 | **Command** | Coordinator dispatch desk | Review the explainable score-sorted queue (hover a badge for reasons), including `EXPIRED` and `REJECTED` filters. Select a pending request and resource, or choose **Recommended Team** for an area/need-ranked suggestion and one-click assignment. Mark `ASSIGNED` tickets **Complete** to release the team back to available. Use the SVG map, flood selector, SMS field-intake parser and authorized **Run Crisis Surge** drill. **Go Offline** / **Sync Outbox** demonstrates UUID-idempotent sync; **Export CSV** downloads the request ledger. |
@@ -193,11 +193,10 @@ The browser UI runs the same offline trilingual rules without needing the traine
 | **Home help & brands** | Year-round daily-life desk | Describe any electrical/plumbing/sanitary/appliance/civil/cleaning problem (type, quick example, or voice) and click **Get safe solution plan**. Review the safety banner, step-by-step plan, parts/tools and PKR estimate, then book an approved provider from the matched list or the filterable directory. Track your bookings and cancel active ones. |
 | **Provider portal** | Service-provider & approval desk | Sign in as a provider to publish a service listing and accept/complete/cancel incoming bookings. Sign in as coordinator/admin to see the **Approval Queue**, approve or suspend pending listings, and manage bookings. |
 | **Logbook** | Tamper-evident audit trail | Refresh to see backend audit events: requests, assignments, claims, listing/booking changes, login/logout, resource and donation creation. Coordinator/Admins can click **Verify Ledger Integrity** to validate the full hash chain. |
-| **Style Guide** | Design system | Shows local `@font-face` status (LOADED or FALLBACK per font), type samples, tide buttons, stamps, waybills and the sluice toggle. |
-| **How to Use** | In-app guide | Same usage steps + evaluator script as this README. |
-| **Account** | Sign in / create account / roles | Use **Sign In** for a starter account or **Create Account** to self-register as Resident or Volunteer with inline validation and instant greeting; the banner calls you by name, speaks the greeting aloud, and shows your permissions. **Edit my name** updates the greeting. **Sign out** clears the session. |
+| **How to use** | In-app guide | Accordion answers for residents, volunteers, providers and coordinators. |
+| **Sign in / account** | Sign in / create account / roles | Use **Sign In** for a starter account or **Create Account** to self-register as Resident or Volunteer with inline validation and instant greeting; the banner calls you by name and speaks the greeting aloud. **Edit my name** updates the greeting. **Sign out** clears the session. Session permissions and the optional external backend URL are tucked under **Session & connection settings (advanced)**. |
 
-Top-strip controls: **✦ Rahat AI** (bilingual name-based opening prompt, trilingual voice/text intake with language pill, `en-US`/`ur-PK` STT toggle, recording timer & level meter, waveform ring, interim transcript, safety-first solution plan, live Suggested Services cards with one-click **Book / Request Help**, replay/mute, slot chips and a glowing **Confirm & Send Request** button), **▤ Copilot** (grounded coordinator desk answers), **severity selector** (Calm → Watch → Warning → Emergency updates the tide gauge and highlights the schematic map), language toggle, user pill, and sign-in. The left rail also has **Reduce motion** and a live font-status line. `Ctrl/Cmd + G` jumps to Command.
+Top-strip controls stay minimal for residents: **✦ Rahat AI** (bilingual name-based opening prompt, trilingual voice/text intake with language pill, `en-US`/`ur-PK` STT toggle, recording timer & level meter, waveform ring, interim transcript, safety-first solution plan, live Suggested Services cards with one-click **Book / Request Help**, replay/mute, slot chips and a glowing **Confirm & Send Request** button), English/اردو language toggle, online/offline indicator, and the account button. Signed-in desk staff additionally see **▤ Copilot** (grounded coordinator desk answers), **Voice Cmd** and the **severity selector** (Calm → Watch → Warning → Emergency, which updates the tide gauge and schematic map). The left rail keeps the **Reduce motion** switch; `Ctrl/Cmd + K` opens the command palette and `Ctrl/Cmd + G` jumps to Command for authorized staff.
 
 ## 5. Presentation script for your teacher / evaluator
 
@@ -225,7 +224,7 @@ Optional if time permits: show the resident tracker and relief claim flow.
 Each block is a self-contained walkthrough. Sign in from **Account** with the starter account, watch the left rail change to that role's pages, then follow the steps. This is the "who can do what" proof an evaluator usually asks for.
 
 **Guest / Resident — request and track help (no staff pages visible)**
-1. From the left rail, note only *Community*, *Home help & brands* and *Help & settings* appear — no dispatch desk.
+1. From the left rail, note only *Get help* (Home, Request help, Track request, Home help & brands) and *More* (How to use, Sign in / account) appear — no dispatch desk or display-settings page.
 2. **Request help** → enter a landmark, household size, area, need and vulnerability flags; read the priority preview; submit to get a UUID ticket.
 3. **Track request** → see the waybill status (Received → Assigned → En route → Completed).
 4. Optionally **Create Account** on **Account** to self-register as Resident/Volunteer and receive the name greeting.

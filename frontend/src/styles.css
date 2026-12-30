@@ -2946,3 +2946,39 @@ body.reduce-motion .rr-level-bars i { transition: none !important; }
 body.reduce-motion .loc-pill-btn:active, body.reduce-motion .rr-chip:active,
 body.reduce-motion .rr-voice-btn:active, body.reduce-motion .rr-rec-locale-btn:active,
 body.reduce-motion .rr-auth-tab:active, body.reduce-motion .rr-confirm-glow:active { transform: none !important; }
+
+/* Collapsed advanced settings on the Account page — keeps the user-facing
+   sign-in flow clean while preserving session and backend connection controls. */
+.advanced-details {
+  margin-top: 18px;
+  border: 1px solid var(--pill-border);
+  border-radius: 20px;
+  background: rgba(11, 27, 51, 0.52);
+  backdrop-filter: blur(20px) saturate(140%);
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  box-shadow: var(--pill-glow);
+}
+.advanced-details > summary {
+  display: inline-flex; align-items: center; gap: 8px;
+  margin: 12px 14px; padding: 8px 18px;
+  border-radius: var(--pill-radius);
+  border: 1px solid var(--pill-border);
+  box-shadow: var(--pill-bevel);
+  color: var(--sand-hi, #F7EBD6);
+  background: rgba(19, 43, 77, 0.62);
+  font-size: 12px; font-weight: 750; line-height: 1.2;
+  cursor: pointer; list-style: none;
+  transition: transform 160ms ease, border-color 160ms ease, background 160ms ease;
+}
+.advanced-details > summary::-webkit-details-marker { display: none; }
+.advanced-details > summary::before { content: "+"; color: var(--coral-hi, #FFA495); font-size: 15px; line-height: 1; }
+.advanced-details[open] > summary::before { content: "−"; }
+.advanced-details > summary:hover { border-color: var(--coral-hi, #FFA495); background: rgba(19, 43, 77, 0.86); }
+.advanced-details > summary:active { transform: scale(0.97); }
+.advanced-details > .content-grid { padding: 0 14px 14px; }
+@media (prefers-reduced-motion: reduce) {
+  .advanced-details > summary { transition: none; }
+  .advanced-details > summary:active { transform: none !important; }
+}
+body.reduce-motion .advanced-details > summary { transition: none; }
+body.reduce-motion .advanced-details > summary:active { transform: none !important; }

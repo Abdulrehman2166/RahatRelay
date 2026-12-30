@@ -131,7 +131,7 @@ export function matchVoiceCommand(rawTranscript) {
     [/^(go to |open |show )?(home|landing|overview)$|open home|go to home/, "home", "Home"],
     [/^(go to |open |show )?(logbook|audit|activity|activity record)$|open logbook|go to logbook/, "logbook", "Activity record"],
     [/^(go to |open |show )?(resident|request help|help form)$|open resident|go to resident/, "resident", "Request help"],
-    [/^(go to |open |show )?(account|sign in|login)$|open account/, "account", "Team account"],
+    [/^(go to |open |show )?(account|sign in|login)$|open account/, "account", "Sign in / account"],
   ];
   for (const [re, page, label] of NAV) {
     if (re.test(n)) return { type: "NAVIGATE", page, label, raw };

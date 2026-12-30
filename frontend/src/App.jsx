@@ -16,11 +16,9 @@ import {
   Message,
   Metric,
   PageHeading,
-  SectionTitle,
   SkeletonCard,
   SkeletonRow,
-  SituationMap,
-  TrendChart
+  SituationMap
 } from "./components.jsx";
 import { extractGpsCoords, parseSmsPayload, priorityBand, requestStatus, scoreTriage } from "./domain.js";
 import { CITIZEN_I18N } from "./i18n.js";
@@ -33,8 +31,8 @@ import ToastRail from "./ToastRail.jsx";
 import CommandPalette from "./CommandPalette.jsx";
 import { dismissToast, enqueueToast, TOAST_DEFAULT_DURATION } from "./toastRail.js";
 import { buildPaletteItems } from "./commandPalette.js";
-import { ChamferButton, Reveal, ScrollProgressRibbon, SignalPill, StaggerGroup, StaggerItem } from "./FuturisticUI.jsx";
-import { AuditVelocitySparkline, FleetCapacityGauges, NeedsDonut, SectorPressureChart } from "./TelemetryCharts.jsx";
+import { ChamferButton, ScrollProgressRibbon, SignalPill } from "./FuturisticUI.jsx";
+import { AuditVelocitySparkline, FleetCapacityGauges, SectorPressureChart } from "./TelemetryCharts.jsx";
 
 import floodIllustration from "./assets/images/flood-response.jpg";
 import requestIllustration from "./assets/images/request-help.jpg";
@@ -44,7 +42,6 @@ import reliefIllustration from "./assets/images/relief-supplies.jpg";
 import guideIllustration from "./assets/images/help-guide.jpg";
 import accountIllustration from "./assets/images/team-account.jpg";
 import auditIllustration from "./assets/images/activity-record.jpg";
-import settingsIllustration from "./assets/images/display-settings.jpg";
 
 const OUTBOX_KEY = "rahatrelay_outbox_v1";
 const LAST_TICKET_KEY = "rr_last_ticket_id";
@@ -76,39 +73,34 @@ const PAGE_TITLES = {
   provider: "Provider portal",
   guide: "How to use",
   account: "Sign in / account",
-  logbook: "Activity record",
-  style: "Display settings"
+  logbook: "Activity record"
 };
+// Clean, focused navigation: residents see only the flows they need; desk and
+// provider tools appear automatically for authorized staff.
 const PAGE_GROUPS = [
   {
-    label: "Community",
+    label: "Get help",
     pages: [
-      ["home", "Home", "01"],
-      ["resident", "Request help", "02"],
-      ["tracker", "Track request", "03"]
+      ["home", "Home"],
+      ["resident", "Request help"],
+      ["tracker", "Track request"],
+      ["homehelp", "Home help & brands"]
     ]
   },
   {
-    label: "Response team",
+    label: "Response desk",
     pages: [
-      ["command", "Dispatch desk", "04"],
-      ["relief", "Food & supplies", "05"],
-      ["logbook", "Activity record", "06"]
+      ["command", "Dispatch desk"],
+      ["relief", "Food & supplies"],
+      ["logbook", "Activity record"],
+      ["provider", "Provider portal"]
     ]
   },
   {
-    label: "Year-round home help",
+    label: "More",
     pages: [
-      ["homehelp", "Home help & brands", "07"],
-      ["provider", "Provider portal", "08"]
-    ]
-  },
-  {
-    label: "Help & settings",
-    pages: [
-      ["guide", "How to use", "09"],
-      ["account", "Team account", "10"],
-      ["style", "Display settings", "11"]
+      ["guide", "How to use"],
+      ["account", "Sign in / account"]
     ]
   }
 ];
@@ -122,7 +114,6 @@ const PAGE_ACCESS = {
   homehelp: [],
   guide: [],
   account: [],
-  style: [],
   command: ["requests.assign"],
   relief: ["donations.claim", "donations.manage", "donations.create"],
   logbook: ["audit.read"],
@@ -266,7 +257,6 @@ export default function App() {
   const [assignResourceId, setAssignResourceId] = useState("");
   const [assignMessage, setAssignMessage] = useState(null);
   const [recommendationMessage, setRecommendationMessage] = useState("");
-  const [fontStatuses, setFontStatuses] = useState({});
   const [apiBase, setApiBase] = useState(
     () => normalizeApiBase(localStorage.getItem(API_BASE_KEY) || import.meta.env.VITE_API_BASE_URL || "")
   );
@@ -633,14 +623,9 @@ export default function App() {
       ["Martian Mono", '16px "Martian Mono"', "0123456789"],
       ["Noto Nastaliq Urdu", '16px "Noto Nastaliq Urdu"', "اردو"]
     ];
-    Promise.all(fonts.map(async ([name, query, sample]) => {
-      try {
-        await document.fonts.load(query, sample);
-        return [name, document.fonts.check(query, sample) ? "Loaded" : "Fallback"];
-      } catch {
-        return [name, "Fallback"];
-      }
-    })).then((entries) => setFontStatuses(Object.fromEntries(entries)));
+    fonts.forEach(async ([, query, sample]) => {
+      try { await document.fonts.load(query, sample); } catch { /* fallback fonts remain available */ }
+    });
   }, []);
 
   const previewTriage = useMemo(() => scoreTriage(requestForm), [requestForm]);
@@ -1402,7 +1387,7 @@ export default function App() {
             return (
               <div className="nav-group" key={group.label}>
                 <p>{group.label}</p>
-                {visiblePages.map(([key, label, number]) => (
+                {visiblePages.map(([key, label]) => (
                   <motion.button
                     type="button"
                     key={key}
@@ -1417,7 +1402,6 @@ export default function App() {
                     transition={{ duration: 0.16 }}
                   >
                     {page === key && <motion.span className="nav-active-glow" layoutId="activeNavPill" />}
-                    <span className="nav-index">{number}</span>
                     <span>{label}</span>
                     {key === "command" && pendingCount > 0 && <span className="nav-count">{pendingCount}</span>}
                   </motion.button>
@@ -1454,41 +1438,39 @@ export default function App() {
             <strong>{PAGE_TITLES[page]}</strong>
           </div>
           <div className="topbar-actions">
-            <button type="button" className="loc-pill-btn palette-launch" onClick={() => setCommandOpen(true)} title="Open command palette (Ctrl+K)" aria-label="Open command palette">
-              <span aria-hidden="true">⌕</span> Search <kbd>Ctrl K</kbd>
-            </button>
             <button type="button" className="loc-pill-btn rr-ai-launch" onClick={() => setDrawer("ai")} title="Open Rahat AI companion — voice & text intake">✦ Rahat AI</button>
-            <button type="button" className="loc-pill-btn rr-copilot-launch" onClick={() => setDrawer("copilot")} title="Open Coordinator Copilot — grounded desk answers">▤ Copilot</button>
+            {canViewPage("command") && (
+              <>
+                <button type="button" className="loc-pill-btn rr-copilot-launch" onClick={() => setDrawer("copilot")} title="Open Coordinator Copilot — grounded desk answers">▤ Copilot</button>
+                <button
+                  type="button"
+                  className={`loc-pill-btn ${voiceMode === "command" ? "voice-listening" : ""}`}
+                  aria-pressed={voiceMode === "command"}
+                  onClick={() => startSpeechCapture("command")}
+                  title="Hands-free voice navigation and desk commands"
+                >
+                  <span aria-hidden="true">{voiceMode === "command" ? "◉" : "🎙"}</span>
+                  {voiceMode === "command" ? "Listening…" : "Voice Cmd"}
+                </button>
+                <label className="severity-control">
+                  <span className="severity-icon" aria-hidden="true">≋</span>
+                  <span className="sr-only">Flood level</span>
+                  <select aria-label="Flood level" value={severity} onChange={(event) => setSeverity(event.target.value)}>
+                    {Object.entries(SEVERITY).map(([key, value]) => (
+                      <option value={key} key={key}>{value.label}</option>
+                    ))}
+                  </select>
+                </label>
+              </>
+            )}
             <button type="button" className="loc-pill-btn" onClick={() => setLang((v) => (v === "ur" ? "en" : "ur"))} aria-label="Toggle English or Urdu">
               {citizenDict.toggleLabel}
             </button>
-            <button
-              type="button"
-              className={`loc-pill-btn ${voiceMode === "command" ? "voice-listening" : ""}`}
-              aria-pressed={voiceMode === "command"}
-              onClick={() => startSpeechCapture("command")}
-              title="Hands-free voice navigation and desk commands"
-            >
-              <span aria-hidden="true">{voiceMode === "command" ? "◉" : "🎙"}</span>
-              {voiceMode === "command" ? "Listening…" : "Voice Cmd"}
-            </button>
             <span className={`network-status ${online ? "online" : "offline"}`}><i />{online ? "Online" : "Offline"}</span>
-            <label className="severity-control">
-              <span className="severity-icon" aria-hidden="true">≋</span>
-              <span className="sr-only">Flood level</span>
-              <select aria-label="Flood level" value={severity} onChange={(event) => setSeverity(event.target.value)}>
-                {Object.entries(SEVERITY).map(([key, value]) => (
-                  <option value={key} key={key}>{value.label}</option>
-                ))}
-              </select>
-            </label>
             <button type="button" className={`user-chip ${isSignedIn ? "signed-in" : ""}`} onClick={goTo("account")}>
               <span className="user-avatar">{isSignedIn ? (auth.displayName || auth.username).slice(0, 1).toUpperCase() : "G"}</span>
-              {isSignedIn ? `${auth.displayName || auth.username} · ${auth.role}` : "Guest"}
+              {isSignedIn ? auth.displayName || auth.username : "Sign in"}
             </button>
-            <Button tone="outline" reduceMotion={reduceMotion} onClick={goTo("account")}>
-              {isSignedIn ? "Account" : "Sign in"}
-            </Button>
           </div>
         </header>
 
@@ -1533,56 +1515,6 @@ export default function App() {
                     onOpenVoice={() => setDrawer("ai")}
                     reduceMotion={reduceMotion}
                   />
-
-                  <section className="telemetry-grid" aria-label="Live operations graphs" style={{ marginTop: 24 }}>
-                    <Card className="chart-card">
-                      <div className="card-heading">
-                        <div><p className="eyebrow">LIVE TELEMETRY · AUTO-UPDATING</p><h2>Request Volume &amp; Priority Curve</h2></div>
-                        <SignalPill tone={dbHealth?.mode === "java" ? "emerald" : "navy"} pulse={dbHealth?.mode === "java"}>{dbHealth?.mode === "java" ? "SSE LIVE" : "DB SYNCED"}</SignalPill>
-                      </div>
-                      <TrendChart requests={requests} />
-                    </Card>
-                    <Card className="chart-card">
-                      <div className="card-heading">
-                        <div><p className="eyebrow">DISTRIBUTION</p><h2>Needs Breakdown</h2></div>
-                        <SignalPill tone="coral">{requests.length} tickets</SignalPill>
-                      </div>
-                      <NeedsDonut requests={requests} reduceMotion={motionReduced} />
-                    </Card>
-                  </section>
-
-                  <div className="content-grid two-to-one">
-                    <Card className="story-card">
-                      <SectionTitle eyebrow="THE RESPONSE FLOW" title="From first report to a recorded action." />
-                      <StaggerGroup className="flow-steps">
-                        {[
-                          ["01", "Report", "A resident shares location, household size and needs."],
-                          ["02", "Prioritize", "Visible rules help coordinators review urgent cases first."],
-                          ["03", "Dispatch", "Atomic server updates prevent teams being double-booked."],
-                          ["04", "Record", "A local audit trail records changes for later review."]
-                        ].map(([number, title, copy]) => (
-                          <StaggerItem key={number}>
-                            <article className="flow-step">
-                              <span>{number}</span><div><h3>{title}</h3><p>{copy}</p></div>
-                            </article>
-                          </StaggerItem>
-                        ))}
-                      </StaggerGroup>
-                    </Card>
-                    <Card className="activity-card">
-                      <div className="card-heading"><div><p className="eyebrow">LIVE DESK</p><h2>Recent activity</h2></div><span className="live-tag"><i />{live ? "LIVE" : "LOCAL"}</span></div>
-                      <div className="activity-list">
-                        {audit.slice(0, 5).length ? audit.slice(0, 5).map((entry) => (
-                          <div className="activity-row" key={entry.id}>
-                            <span className="activity-marker" />
-                            <div><strong>{entry.action}</strong><p>{entry.details || "Activity recorded"}</p></div>
-                            <time>{timeLabel(entry.at)}</time>
-                          </div>
-                        )) : <p className="empty-copy">{loading ? "Loading recent activity…" : "No activity recorded yet."}</p>}
-                      </div>
-                      <Button tone="text" onClick={goTo("logbook")}>Open activity record <span aria-hidden="true">→</span></Button>
-                    </Card>
-                  </div>
                 </div>
               )}
 
@@ -1878,10 +1810,7 @@ export default function App() {
               {page === "guide" && (
                 <div className="page-content">
                   <PageHeading eyebrow="HELP & GUIDANCE" title="A clear guide for every role." description="Choose the task you want. Community members can request help without signing in." image={guideIllustration} />
-                  <div className="content-grid guide-grid">
-                    <Card><p className="eyebrow">START HERE</p><h2>What would you like to do?</h2><GuideAccordion reduceMotion={reduceMotion} /></Card>
-                    <Card className="demo-script"><p className="eyebrow">QUICK WALKTHROUGH</p><h2>Three-minute walkthrough</h2><ol className="numbered-list"><li><strong>Explain the problem.</strong> Show how scattered reports can cause duplicate dispatches.</li><li><strong>Submit a request.</strong> Point out its score reasons and tracking ticket.</li><li><strong>Show the live desk.</strong> Sign in as <code>coord</code>, then run the crisis surge drill.</li><li><strong>Recommend and assign.</strong> Explain how the match fits the request.</li><li><strong>Verify the logbook.</strong> Finish by showing the tamper-evident audit chain.</li></ol><p className="muted small">This runs against your local coordination desk.</p></Card>
-                  </div>
+                  <Card><p className="eyebrow">START HERE</p><h2>What would you like to do?</h2><GuideAccordion reduceMotion={reduceMotion} /></Card>
                   <div className="feature-grid guide-feature-grid">
                     <Card><span className="feature-number">01</span><h3>Offline-ready</h3><p>Requests keep their UUID in the browser outbox until a sync can be made.</p></Card>
                     <Card><span className="feature-number">02</span><h3>Server-checked roles</h3><p>Staff controls are protected by Java API permission checks, not just hidden buttons.</p></Card>
@@ -1931,41 +1860,46 @@ export default function App() {
                       )}
                       <div className="demo-credentials"><strong>Starter accounts</strong><span><code>admin</code> / <code>admin123</code></span><span><code>coord</code> / <code>coord123</code></span><span><code>volunteer</code> / <code>vol123</code></span></div>
                     </Card>
-                    <Card>
-                      <p className="eyebrow">CURRENT SESSION</p><h2>{isSignedIn ? `Welcome, ${auth.displayName || auth.username}` : "You are browsing as a guest."}</h2>
-                      <div className="session-facts"><div><span>Status</span><strong>{isSignedIn ? "Signed in" : "Not signed in"}</strong></div><div><span>Role</span><strong>{auth.role || "—"}</strong></div><div><span>Permissions</span><strong>{auth.permissions.length ? auth.permissions.join(", ") : "Submit requests, view public dashboard"}</strong></div></div>
-                      <div className="role-explainer"><h3>Access depends on your role</h3><p><strong>Guest</strong> can submit and track a request.</p><p><strong>Coordinator</strong> can assign resources and claim supplies.</p><p><strong>Admin</strong> can run crisis drills and use protected audit tools.</p><p>Permissions are verified server-side at the API boundary for every protected action.</p></div>
-                    </Card>
                   </div>
 
-                  <Card>
-                    <div className="card-heading">
-                      <div><p className="eyebrow">DATABASE &amp; API CONNECTION</p><h2>Connected storage backend</h2></div>
-                      <Badge tone={dbHealth?.database?.persistent ? "green" : "amber"}>
-                        {dbHealth?.database?.label || (live ? "Connected" : "Offline")}
-                      </Badge>
+                  <details className="advanced-details">
+                    <summary>Session &amp; connection settings (advanced)</summary>
+                    <div className="content-grid two-col">
+                      <Card>
+                        <p className="eyebrow">CURRENT SESSION</p><h2>{isSignedIn ? `Welcome, ${auth.displayName || auth.username}` : "You are browsing as a guest."}</h2>
+                        <div className="session-facts"><div><span>Status</span><strong>{isSignedIn ? "Signed in" : "Not signed in"}</strong></div><div><span>Role</span><strong>{auth.role || "—"}</strong></div><div><span>Permissions</span><strong>{auth.permissions.length ? auth.permissions.join(", ") : "Submit requests, view public dashboard"}</strong></div></div>
+                        <div className="role-explainer"><h3>Access depends on your role</h3><p><strong>Guest</strong> can submit and track a request.</p><p><strong>Coordinator</strong> can assign resources and claim supplies.</p><p><strong>Admin</strong> can run crisis drills and use protected audit tools.</p><p>Permissions are verified server-side at the API boundary for every protected action.</p></div>
+                      </Card>
+                      <Card>
+                        <div className="card-heading">
+                          <div><p className="eyebrow">DATABASE &amp; API CONNECTION</p><h2>Connected storage backend</h2></div>
+                          <Badge tone={dbHealth?.database?.persistent ? "green" : "amber"}>
+                            {dbHealth?.database?.label || (live ? "Connected" : "Offline")}
+                          </Badge>
+                        </div>
+                        <div className="session-facts">
+                          <div><span>API mode</span><strong>{dbHealth?.mode === "java" ? "Java 21 HTTP Server" : "Vercel Serverless API"}</strong></div>
+                          <div><span>Database driver</span><strong>{dbHealth?.database?.driver || "checking…"}</strong></div>
+                          <div><span>Persistence</span><strong>{dbHealth?.database?.persistent ? "Permanent database" : "Temporary /tmp SQLite (add DATABASE_URL or TURSO_DATABASE_URL in Vercel for permanent storage)"}</strong></div>
+                        </div>
+                        <form className="form-grid" onSubmit={saveBackendConnection}>
+                          <label className="field field-wide">
+                            <span>Optional external Java server URL <small>Leave blank to use built-in /api + database</small></span>
+                            <input
+                              value={backendInput}
+                              placeholder="https://your-java-backend.onrender.com (leave blank for default)"
+                              onChange={(event) => setBackendInput(event.target.value)}
+                            />
+                          </label>
+                          <div className="field-wide button-row">
+                            <Button type="submit">Apply endpoint</Button>
+                            <Button type="button" tone="outline" onClick={() => { setBackendInput(""); localStorage.removeItem(API_BASE_KEY); localStorage.removeItem("rr_token"); setAuth({ token: "", username: "", role: "", permissions: [] }); setApiBase(""); setConnectionNotice({ tone: "success", text: "Reset to built-in /api endpoint." }); }}>Use default /api</Button>
+                          </div>
+                          <div className="field-wide"><Message tone={connectionNotice?.tone}>{connectionNotice?.text}</Message></div>
+                        </form>
+                      </Card>
                     </div>
-                    <div className="session-facts">
-                      <div><span>API mode</span><strong>{dbHealth?.mode === "java" ? "Java 21 HTTP Server" : "Vercel Serverless API"}</strong></div>
-                      <div><span>Database driver</span><strong>{dbHealth?.database?.driver || "checking…"}</strong></div>
-                      <div><span>Persistence</span><strong>{dbHealth?.database?.persistent ? "Permanent database" : "Temporary /tmp SQLite (add DATABASE_URL or TURSO_DATABASE_URL in Vercel for permanent storage)"}</strong></div>
-                    </div>
-                    <form className="form-grid" onSubmit={saveBackendConnection}>
-                      <label className="field field-wide">
-                        <span>Optional external Java server URL <small>Leave blank to use built-in /api + database</small></span>
-                        <input
-                          value={backendInput}
-                          placeholder="https://your-java-backend.onrender.com (leave blank for default)"
-                          onChange={(event) => setBackendInput(event.target.value)}
-                        />
-                      </label>
-                      <div className="field-wide button-row">
-                        <Button type="submit">Apply endpoint</Button>
-                        <Button type="button" tone="outline" onClick={() => { setBackendInput(""); localStorage.removeItem(API_BASE_KEY); localStorage.removeItem("rr_token"); setAuth({ token: "", username: "", role: "", permissions: [] }); setApiBase(""); setConnectionNotice({ tone: "success", text: "Reset to built-in /api endpoint." }); }}>Use default /api</Button>
-                      </div>
-                      <div className="field-wide"><Message tone={connectionNotice?.tone}>{connectionNotice?.text}</Message></div>
-                    </form>
-                  </Card>
+                  </details>
                 </div>
               )}
 
@@ -2021,24 +1955,6 @@ export default function App() {
                 </div>
               )}
 
-              {page === "style" && (
-                <div className="page-content">
-                  <PageHeading eyebrow="DISPLAY SETTINGS" title="A calmer interface for busy moments." description="Adjust motion and preview the local typography, palette and interactive components." image={settingsIllustration} />
-                  <div className="content-grid two-col">
-                    <Card>
-                      <p className="eyebrow">LOCAL TYPE SYSTEM</p><h2>Bundled fonts, no CDN.</h2>
-                      <div className="font-list">{["Fraunces", "Bricolage Grotesque", "Martian Mono", "Noto Nastaliq Urdu"].map((name) => <div className="font-row" key={name}><span>{name}</span><Badge tone={fontStatuses[name] === "Loaded" ? "green" : "amber"}>{fontStatuses[name] || "Checking…"}</Badge></div>)}</div>
-                      <div className="type-samples"><span className="sample-display">Shelter starts with a signal.</span><span className="sample-body">Clear field instructions in Bricolage Grotesque.</span><span className="sample-code">RR · SECTOR A · QUEUE 03</span><span className="sample-urdu" dir="rtl">اردو نمونہ — امدادی درخواست</span></div>
-                    </Card>
-                    <Card>
-                      <p className="eyebrow">MOTION & COMPONENTS</p><h2>Soft, purposeful movement.</h2>
-                      <p className="muted">Navigation, buttons and cards use small transitions. The reduce-motion switch also respects the system preference.</p>
-                      <div className="component-demo"><div className="button-row"><Button reduceMotion={reduceMotion}>Coral action</Button><Button tone="outline" reduceMotion={reduceMotion}>Glass outline</Button><Button tone="text" reduceMotion={reduceMotion}>Quiet action</Button></div><div className="button-row"><StatusBadge status="PENDING" /><StatusBadge status="ASSIGNED" /><StatusBadge status="COMPLETED" /></div><div className="mini-waybill"><span>WAYBILL · RR-1024</span><strong>Sector A · Medical · 6 people</strong></div></div>
-                    </Card>
-                  </div>
-                  <Card className="palette-card"><div><p className="eyebrow">COLOR TOKENS</p><h2>Navy · sand · coral</h2></div><div className="palette-swatches"><div><i className="swatch navy" /><span>Navy<code>#061124</code></span></div><div><i className="swatch cream" /><span>Sand<code>#EAD6B7</code></span></div><div><i className="swatch coral" /><span>Coral<code>#FF7A68</code></span></div></div><div className="button-row"><Button tone="outline" aria-pressed={reduceMotion} onClick={() => setReduceMotion((value) => !value)}>{reduceMotion ? "Enable animations" : "Reduce animations"}</Button></div></Card>
-                </div>
-              )}
             </motion.div>
           </AnimatePresence>
         </main>
