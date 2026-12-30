@@ -6,6 +6,7 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Badge, Button, Card, Message, PageHeading, SectionTitle, SkeletonCard } from "./components.jsx";
+import { getUiText } from "./i18n.js";
 import { PkrCostBar } from "./TelemetryCharts.jsx";
 import {
   LANG_OPTIONS,
@@ -372,7 +373,11 @@ export function HomeHelpPage({ api, auth, lang, notify, loadAll }) {
   const [myBookings, setMyBookings] = useState([]);
   const [recLocale, setRecLocale] = useState("en-US");
 
-  const onVoice = useCallback((text) => { setIssue(text); runAdvisor(text); }, []);
+  const runAdvisorRef = useRef(null);
+  const onVoice = useCallback((text) => {
+    setIssue(text);
+    runAdvisorRef.current?.(text);
+  }, []);
   const voice = useVoice(onVoice);
   useEffect(() => { setRecLocale(lang === "ur" ? "ur-PK" : "en-US"); }, [lang]);
 
@@ -419,6 +424,7 @@ export function HomeHelpPage({ api, auth, lang, notify, loadAll }) {
       setBusy(false);
     }
   }
+  runAdvisorRef.current = runAdvisor;
 
   function chooseProvider(listing) {
     setSelected(listing);
@@ -463,30 +469,31 @@ export function HomeHelpPage({ api, auth, lang, notify, loadAll }) {
 
   const dangerous = advice && (advice.safetyLevel === "CALL_PROFESSIONAL" || !advice.diyAllowed);
   const est = advice?.estimate || {};
+  const ui = getUiText(lang);
+  const hh = ui.homehelp;
 
   return (
-    <div className="page-content rr-dual-page">
-      <PageHeading eyebrow="YEAR-ROUND HOME HELP" title="Fix daily-life problems safely — with a plan, a PKR estimate and a trusted local provider."
-        description="Describe any electrical, plumbing, sanitary, appliance, civil or cleaning problem in English, اردو or Roman Urdu. Unsafe repairs are blocked with an emergency warning." />
+    <div className="page-content rr-dual-page" dir={ui.dir}>
+      <PageHeading eyebrow={hh.eyebrow} title={hh.title} description={hh.desc} />
       <div className="content-grid two-to-one">
         <Card>
-          <SectionTitle eyebrow="HOME ISSUE ADVISOR" title="Tell me what is wrong at home" />
+          <SectionTitle eyebrow={hh.tabAdvisor} title={hh.issueLabel} />
           <form onSubmit={(e) => { e.preventDefault(); runAdvisor(); }} className="rr-form">
             <div className="rr-form-row">
-              <label>Problem description
-                <textarea rows={3} value={issue} maxLength={1000} placeholder="e.g. Kitchen tap keeps leaking, or Nap se pani tipta hai"
+              <label>{hh.issueLabel}
+                <textarea rows={3} value={issue} maxLength={1000} placeholder={hh.issuePlaceholder}
                   onChange={(e) => setIssue(e.target.value)} />
               </label>
               <div className="rr-form-row">
-                <label>Category
+                <label>{hh.categoryLabel}
                   <select value={category} onChange={(e) => setCategory(e.target.value)}>
-                    {CATEGORIES.map((c) => <option value={c} key={c}>{c === "ALL" ? "Auto-detect" : c}</option>)}
+                    {CATEGORIES.map((c) => <option value={c} key={c}>{hh.categories[c] || c}</option>)}
                   </select>
                 </label>
-                <label>Guide language
+                <label>{hh.replyLangLabel}
                   <select value={adviceLanguage} onChange={(e) => setAdviceLanguage(e.target.value)}>
-                    <option value="auto">Auto-detect</option><option value="en">English</option>
-                    <option value="ur">اردو</option><option value="roman_urdu">Roman Urdu</option>
+                    <option value="auto">{ui.drawers.langAuto}</option><option value="en">{hh.langOptions.en}</option>
+                    <option value="ur">{hh.langOptions.ur}</option><option value="roman_urdu">{hh.langOptions.roman_urdu}</option>
                   </select>
                 </label>
               </div>
@@ -501,10 +508,10 @@ export function HomeHelpPage({ api, auth, lang, notify, loadAll }) {
               <VoiceMeter listening={voice.listening} elapsedMs={voice.elapsedMs} level={voice.level} />
             </div>
             <div className="rr-actions">
-              <Button type="submit" tone="primary" reduceMotion disabled={busy}>{busy ? "Preparing…" : "Get safe solution plan"}</Button>
+              <Button type="submit" tone="primary" reduceMotion disabled={busy}>{busy ? hh.checkingBtn : hh.askBtn}</Button>
               <Button type="button" tone="outline" reduceMotion
-                onClick={() => { if (!voice.toggle(adviceLanguage === "ur" || recLocale === "ur-PK" ? "ur" : "auto", recLocale)) notify("Voice input needs Chrome/Edge; you can still type.", "warning"); }}>
-                {voice.listening ? "◉ Stop Mic" : "🎙 Speak"}
+                onClick={() => { if (!voice.toggle(adviceLanguage === "ur" || recLocale === "ur-PK" ? "ur" : "auto", recLocale)) notify(ui.nav.voiceUnsupported, "warning"); }}>
+                {voice.listening ? `◉ ${ui.drawers.speakStop}` : `🎙 ${ui.drawers.speakStart}`}
               </Button>
             </div>
           </form>
@@ -523,6 +530,12 @@ export function HomeHelpPage({ api, auth, lang, notify, loadAll }) {
                   <p className="eyebrow">{advice.category} · {advice.topic} · {advice.language}</p>
                   <h3>{advice.title}</h3>
                   <p>{advice.diagnosis}</p>
+                  <div className="rr-actions">
+                    <Button type="button" tone="outline" reduceMotion
+                      onClick={() => speak(`${advice.title}. ${advice.warning || ""}. ${(advice.steps || []).slice(0, 3).map((s) => s.text).join(". ")}`, advice.language || (lang === "ur" ? "ur" : "en"))}>
+                      🔊 {ui.drawers.replay} ({lang === "ur" ? "آواز" : "TTS"})
+                    </Button>
+                  </div>
                 </div>
                 <div className="rr-estimate">
                   <span>Estimated total</span>
@@ -617,7 +630,7 @@ export function HomeHelpPage({ api, auth, lang, notify, loadAll }) {
   );
 }
 
-export function ProviderPortalPage({ api, auth, hasPermission, notify, loadAll }) {
+export function ProviderPortalPage({ api, auth, hasPermission, notify, loadAll, lang = "en" }) {
   const [form, setForm] = useState({ category: "ELECTRICAL", title: "", description: "", area: "", phone: "", pkrMin: 800, pkrMax: 3500 });
   const [notice, setNotice] = useState(null);
   const [mine, setMine] = useState([]);
@@ -681,10 +694,11 @@ export function ProviderPortalPage({ api, auth, hasPermission, notify, loadAll }
   const pending = allListings.filter((l) => l.status === "PENDING");
   const approved = allListings.filter((l) => l.status === "APPROVED");
 
+  const uiProv = getUiText(lang);
   return (
-    <div className="page-content rr-dual-page">
-      <PageHeading eyebrow="PROVIDER PORTAL" title="Publish services, review bookings and approve local providers."
-        description="Service providers manage their catalogue and incoming jobs. Coordinators and administrators review pending listings before they appear in the public marketplace." />
+    <div className="page-content rr-dual-page" dir={uiProv.dir}>
+      <PageHeading eyebrow={uiProv.provider.eyebrow} title={uiProv.provider.title}
+        description={uiProv.provider.desc} />
       <div className="content-grid two-to-one">
         <div className="rr-side-stack">
           <Card>
@@ -906,19 +920,24 @@ export function AiDrawers({ open, onClose, api, auth, lang, notify, loadAll, red
 
   async function confirmSend() {
     const s = aiSlots;
+    const rawNeed = String(s.needType || "RESCUE").toUpperCase();
+    const mappedNeed = rawNeed === "WATER" ? "FOOD" : (["RESCUE", "MEDICAL", "FOOD", "SHELTER"].includes(rawNeed) ? rawNeed : "RESCUE");
+    const extraNote = rawNeed === "WATER" ? "Submitted via Rahat AI (Drinking water needed)" : "Submitted via Rahat AI companion";
     try {
       const out = await api("/api/requests", {
         method: "POST",
         body: JSON.stringify({
           location: String(s.landmark || "Nearby landmark"), area: s.sector || "Sector A",
-          householdSize: Number(s.householdSize || 1), need: s.needType || "RESCUE",
-          medical: s.needType === "MEDICAL", children: Boolean(s.childrenFlag), elderly: Boolean(s.elderlyFlag),
-          notes: "Submitted via Rahat AI companion"
+          householdSize: Number(s.householdSize || 1), need: mappedNeed,
+          medical: mappedNeed === "MEDICAL", children: Boolean(s.childrenFlag), elderly: Boolean(s.elderlyFlag),
+          notes: extraNote
         })
       });
-      setAiMessages((m) => [...m, { role: "assistant", text: `Confirmed and sent! Your rescue ticket is ${out.request.id} (status: ${out.request.status}).` }]);
+      setAiMessages((m) => [...m, { role: "assistant", text: lang === "ur"
+        ? `درخواست بھیج دی گئی! آپ کا ٹکٹ نمبر ${out.request.id} ہے۔`
+        : `Confirmed and sent! Your rescue ticket is ${out.request.id} (status: ${out.request.status}).` }]);
       setAiSlots({}); setAiMissing([]); setAiReady(false);
-      notify("Rescue request sent via Rahat AI.");
+      notify(lang === "ur" ? "مدد کی درخواست بھیج دی گئی۔" : "Rescue request sent via Rahat AI.");
       await loadAll();
     } catch (err) {
       notify(err.message || "Could not submit request.", "error");
@@ -945,6 +964,8 @@ export function AiDrawers({ open, onClose, api, auth, lang, notify, loadAll, red
   }
 
   const entries = Object.entries(aiSlots).filter(([, v]) => v !== null && v !== undefined && v !== "");
+  const ui = getUiText(lang);
+  const dr = ui.drawers;
 
   return (
     <AnimatePresence>
@@ -955,20 +976,25 @@ export function AiDrawers({ open, onClose, api, auth, lang, notify, loadAll, red
         transition={{ duration: reduceMotion ? 0 : 0.18 }}>
         <div className="rr-drawer-backdrop" onClick={onClose} />
         <motion.aside className={`rr-drawer ${open === "copilot" ? "copilot" : ""}`}
-          role="dialog" aria-modal="true" aria-label={open === "ai" ? "Rahat AI companion" : "Coordinator Copilot"}
+          dir={ui.dir}
+          role="dialog" aria-modal="true" aria-label={open === "ai" ? dr.aiTitle : dr.copilotTitle}
           initial={reduceMotion ? false : { x: "100%", opacity: 0.65 }}
           animate={{ x: 0, opacity: 1 }}
           exit={reduceMotion ? { opacity: 0 } : { x: "100%", opacity: 0 }}
           transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 280, damping: 32 }}>
         <div className="rr-card-top">
           <div>
-            <p className="eyebrow">{open === "ai" ? "RAHAT AI COMPANION" : "COORDINATOR COPILOT"}</p>
-            <h3>{open === "ai" ? "Assalam-o-Alaikum! How can I help?" : "Grounded desk answers"}</h3>
+            <p className="eyebrow">{open === "ai" ? dr.aiTitle : dr.copilotTitle}</p>
+            <h3>{open === "ai"
+              ? (lang === "ur" ? "السلام علیکم! میں کیا مدد کروں؟" : "Assalam-o-Alaikum! How can I help?")
+              : (lang === "ur" ? "براہِ راست ڈیسک معلومات" : "Grounded desk answers")}</h3>
             <span className={`rr-engine ${open === "ai" && aiEngine.includes("Online") || open === "copilot" && copilotEngine.includes("Online") ? "online" : "offline"}`}>
-              {open === "ai" ? aiEngine : copilotEngine}
+              {open === "ai"
+                ? (aiEngine.includes("Online") ? dr.onlinePill : dr.localPill)
+                : copilotEngine}
             </span>
           </div>
-          <Button tone="outline" reduceMotion onClick={() => { voice.stop(); onClose(); }}>Close ✕</Button>
+          <Button tone="outline" reduceMotion onClick={() => { voice.stop(); onClose(); }}>{dr.close} ✕</Button>
         </div>
 
         {open === "ai" ? (
@@ -1017,9 +1043,9 @@ export function AiDrawers({ open, onClose, api, auth, lang, notify, loadAll, red
                 {aiPlan.prevention ? <p className="rr-plan-tip">Tip: {aiPlan.prevention}</p> : null}
               </div>
             )}
-            {aiReady && <button type="button" className="rr-confirm-glow" disabled={aiBusy} onClick={confirmSend}>Confirm &amp; Send Request</button>}
+            {aiReady && <button type="button" className="rr-confirm-glow" disabled={aiBusy} onClick={confirmSend}>{dr.confirmSendRequest}</button>}
             <div className="rr-services">
-              <span className="rr-services-label">How we can help — tap a service / ہماری خدمات</span>
+              <span className="rr-services-label">{lang === "ur" ? "فوری مدد کے موضوعات — ٹیپ کریں" : "How we can help — tap a service / ہماری خدمات"}</span>
               <div className="rr-chips">
                 {SERVICE_SUGGESTIONS.map((s) => (
                   <button type="button" className="rr-chip rr-chip-service" key={s.label} onClick={() => sendAi(s.ask)}>{s.label}</button>
@@ -1035,14 +1061,14 @@ export function AiDrawers({ open, onClose, api, auth, lang, notify, loadAll, red
                   <svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="16" fill="none" stroke="currentColor" strokeWidth="1.5"/><circle cx="22" cy="22" r="11" fill="none" stroke="currentColor" strokeWidth="1.5" strokeDasharray="4 4"/></svg><i/>
                 </span>
                 <button type="button" className={`rr-voice-btn mic ${voice.listening ? "active" : ""}`} onClick={() => {
-                  if (!voice.toggle(voiceLang, recLocale)) notify("Voice input needs Chrome/Edge; you can still type.", "warning");
-                }}>{voice.listening ? "◉ Stop Mic" : `🎙 Start Mic (${recLocale})`}</button>
-                <button type="button" className="rr-voice-btn" onClick={() => replayLastSpoken({ serverTtsUrl: "/api/tts", ...speakOpts })}>↺ Replay</button>
+                  if (!voice.toggle(voiceLang, recLocale)) notify(ui.nav.voiceUnsupported, "warning");
+                }}>{voice.listening ? `◉ ${dr.speakStop}` : `🎙 ${dr.speakStart} (${recLocale})`}</button>
+                <button type="button" className="rr-voice-btn" onClick={() => replayLastSpoken({ serverTtsUrl: "/api/tts", ...speakOpts })}>↺ {dr.replay}</button>
                 <button type="button" className="rr-voice-btn" aria-pressed={muted} onClick={() => {
                   const next = !muted;
                   setMuted(next);
                   setMutedState(next);
-                }}>{muted ? "🔇 Muted" : "🔊 Unmuted"}</button>
+                }}>{muted ? `🔇 ${dr.mute}` : `🔊 ${dr.unmute}`}</button>
               </div>
               <div className="rr-voice-status">
                 <RecLocaleToggle value={recLocale} onChange={setRecLocale} />
@@ -1051,8 +1077,8 @@ export function AiDrawers({ open, onClose, api, auth, lang, notify, loadAll, red
               <p className="rr-voice-interim" aria-live="polite">{interim}</p>
             </div>
             <form className="rr-compose" onSubmit={(e) => { e.preventDefault(); sendAi(aiInput); }}>
-              <input value={aiInput} dir={voiceLang === "ur" ? "rtl" : "ltr"} placeholder={voiceLang === "ur" ? "اردو میں لکھیں یا بولیں…" : voiceLang === "roman-ur" ? "Roman Urdu mein likhein ya bolein…" : "Type in English, اردو or Roman Urdu…"} onChange={(e) => setAiInput(e.target.value)} />
-              <Button type="submit" tone="primary" reduceMotion disabled={aiBusy}>Send</Button>
+              <input value={aiInput} dir={voiceLang === "ur" || lang === "ur" ? "rtl" : "ltr"} placeholder={voiceLang === "ur" ? "اردو میں لکھیں یا بولیں…" : voiceLang === "roman-ur" ? "Roman Urdu mein likhein ya bolein…" : dr.typePlaceholder} onChange={(e) => setAiInput(e.target.value)} />
+              <Button type="submit" tone="primary" reduceMotion disabled={aiBusy}>{dr.send}</Button>
             </form>
           </>
         ) : (

@@ -26,6 +26,7 @@
 import { AnimatePresence, motion, useInView, useMotionValueEvent, useScroll, useSpring, useTransform } from "framer-motion";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { Tilt3DCard } from "./HeroStage.jsx";
+import { getUiText } from "./i18n.js";
 
 // ─── Palette ─────────────────────────────────────────────────────────────────
 const CORAL = "#FF6B5B";
@@ -513,24 +514,29 @@ function BeyondCard({ card, progress, rm }) {
   );
 }
 
-function ChapterCtas({ onNavigate, onOpenVoice }) {
+function ChapterCtas({ onNavigate, onOpenVoice, lang = "en" }) {
+  const t = getUiText(lang);
   return (
     <div className="ss-cta">
-      <button type="button" className="ss-btn ss-btn-primary" onClick={() => onNavigate("resident")}>Request Help</button>
-      <button type="button" className="ss-btn ss-btn-ghost" onClick={() => onNavigate("homehelp")}>Try Home Help</button>
-      <button type="button" className="ss-btn ss-btn-ai" onClick={onOpenVoice}>Talk to Rahat AI</button>
+      <button type="button" className="ss-btn ss-btn-primary" onClick={() => onNavigate("resident")}>{t.home.ctaHelp}</button>
+      <button type="button" className="ss-btn ss-btn-ghost" onClick={() => onNavigate("relief")}>{t.home.ctaFood}</button>
+      <button type="button" className="ss-btn ss-btn-ghost" onClick={() => onNavigate("homehelp")}>{t.nav.pages.homehelp}</button>
+      <button type="button" className="ss-btn ss-btn-ai" onClick={onOpenVoice}>{t.home.ctaAi}</button>
     </div>
   );
 }
 
-function Ch5Content({ progress, rm, onNavigate, onOpenVoice }) {
+function Ch5Content({ progress, rm, onNavigate, onOpenVoice, lang = "en" }) {
+  const ch5 = getUiText(lang).home.storyChapters[4];
   return (
     <>
       <div className="ss-copy ss-copy-upper">
-        <PovTag pov="Homeowner POV" tone="brass" />
-        <p className="ss-eyebrow">CHAPTER 05 — BEYOND THE FLOOD</p>
+        <PovTag pov={lang === "ur" ? ch5.badge : "Homeowner POV"} tone="brass" />
+        <p className="ss-eyebrow">{lang === "ur" ? ch5.badge : "CHAPTER 05 — BEYOND THE FLOOD"}</p>
         <h2 className="ss-h2">
-          Sirf emergency mein nahi — <em className="ss-em ss-em-brass">har din, har ghar ke saath.</em>
+          {lang === "ur" ? ch5.title : (
+            <>Sirf emergency mein nahi — <em className="ss-em ss-em-brass">har din, har ghar ke saath.</em></>
+          )}
         </h2>
       </div>
       <div className="ss-beyond">
@@ -539,7 +545,7 @@ function Ch5Content({ progress, rm, onNavigate, onOpenVoice }) {
         ))}
       </div>
       <CutPro progress={progress} />
-      <ChapterCtas onNavigate={onNavigate} onOpenVoice={onOpenVoice} />
+      <ChapterCtas onNavigate={onNavigate} onOpenVoice={onOpenVoice} lang={lang} />
     </>
   );
 }
@@ -601,7 +607,7 @@ function ScrollHint({ progress }) {
 }
 
 // ─── Sticky animated stage ───────────────────────────────────────────────────
-function StickyStage({ progress, active, onJump, rm, frozen = false, onNavigate, onOpenVoice, auditCount, foodBoxCount, autoPlay, onToggleAuto }) {
+function StickyStage({ progress, active, onJump, rm, frozen = false, onNavigate, onOpenVoice, auditCount, foodBoxCount, autoPlay, onToggleAuto, lang = "en" }) {
   const stageRef = useRef(null);
   const size = useStageSize(stageRef);
   // When the whole story is off-screen, treat the inner loops as reduced-motion
@@ -628,7 +634,7 @@ function StickyStage({ progress, active, onJump, rm, frozen = false, onNavigate,
         </Chapter>
 
         <Chapter progress={progress} range={[0.81, 0.86, 0.97, 1.0]} outs={[0, 1, 1, 1]} pace="calm" className="ss-ch-ch5">
-          <Ch5Content progress={progress} rm={motionRM} onNavigate={onNavigate} onOpenVoice={onOpenVoice} />
+          <Ch5Content progress={progress} rm={motionRM} onNavigate={onNavigate} onOpenVoice={onOpenVoice} lang={lang} />
         </Chapter>
       </div>
       <FloatingCards progress={progress} size={size} />
@@ -695,12 +701,13 @@ function StaticLedger({ auditCount, foodBoxCount }) {
   );
 }
 
-function StaticStory({ onNavigate, onOpenVoice, auditCount, foodBoxCount }) {
+function StaticStory({ onNavigate, onOpenVoice, auditCount, foodBoxCount, lang = "en" }) {
+  const sc = getUiText(lang).home.storyChapters;
   const chapters = [
-    { n: "01", t: "THE CHAOS", pov: "Resident POV", tone: "coral",
-      copy: <>Jab sailaab aata hai, madad nahi — coordination tootti hai.</>, vis: <StaticWave /> },
-    { n: "02", t: "ONE CALM SIGNAL", pov: "Triage Engine", tone: "brass",
-      copy: <>Awaaz ho, SMS ho, ya Offline — Rahat AI har pukaar ko samajhta hai.</>,
+    { n: "01", t: sc[0].badge, pov: lang === "ur" ? "شہری" : "Resident POV", tone: "coral",
+      copy: lang === "ur" ? <>{sc[0].title} — {sc[0].body}</> : <>Jab sailaab aata hai, madad nahi — coordination tootti hai.</>, vis: <StaticWave /> },
+    { n: "02", t: sc[1].badge, pov: lang === "ur" ? "ہوٹل و مارٹ" : "Hotels & Marts + AI", tone: "brass",
+      copy: lang === "ur" ? <>{sc[1].title} — {sc[1].body}</> : <>Awaaz ho, SMS ho, ya Offline — Rahat AI har pukaar ko samajhta hai.</>,
       vis: (
         <div className="ss-orb-wrap ss-orb-static">
           <div className="ss-orb">
@@ -759,7 +766,7 @@ function StaticStory({ onNavigate, onOpenVoice, auditCount, foodBoxCount }) {
         </article>
       ))}
       <div className="ss-static-cta">
-        <ChapterCtas onNavigate={onNavigate} onOpenVoice={onOpenVoice} />
+        <ChapterCtas onNavigate={onNavigate} onOpenVoice={onOpenVoice} lang={lang} />
       </div>
     </div>
   );
@@ -771,6 +778,7 @@ export default function ScrollStory({
   onOpenVoice = () => {},
   auditCount = 0,
   foodBoxCount = 0,
+  lang = "en",
   reduceMotion: propRM = false,
 }) {
   const sysRM = useReducedMotion();
@@ -848,7 +856,7 @@ export default function ScrollStory({
       {rm ? (
         <StaticStory
           onNavigate={onNavigate} onOpenVoice={onOpenVoice}
-          auditCount={auditCount} foodBoxCount={foodBoxCount}
+          auditCount={auditCount} foodBoxCount={foodBoxCount} lang={lang}
         />
       ) : (
         <StickyStage
@@ -856,7 +864,7 @@ export default function ScrollStory({
           frozen={!inView}
           onNavigate={onNavigate} onOpenVoice={onOpenVoice}
           auditCount={auditCount} foodBoxCount={foodBoxCount}
-          autoPlay={autoPlay} onToggleAuto={toggleAuto}
+          autoPlay={autoPlay} onToggleAuto={toggleAuto} lang={lang}
         />
       )}
     </section>

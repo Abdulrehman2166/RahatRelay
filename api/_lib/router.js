@@ -146,12 +146,13 @@ async function optionalSession(db, headers) {
   };
 }
 
-async function requirePermission(db, headers, permission) {
+async function requirePermission(db, headers, permissions) {
   const session = await optionalSession(db, headers);
   if (!session) {
     return { error: { status: 401, body: { ok: false, error: "Sign-in required." } } };
   }
-  if (!RolePermissions.allows(session.role, permission)) {
+  const list = Array.isArray(permissions) ? permissions : [permissions];
+  if (!list.some((perm) => RolePermissions.allows(session.role, perm))) {
     return {
       error: {
         status: 403,
@@ -659,14 +660,17 @@ export async function handleApiRequest({ db, method, path: rawPath, search = "",
       return { status: 200, body: { items } };
     }
     if (upperMethod === "POST") {
-      const auth = await requirePermission(db, headers, "donations.manage");
+      const auth = await requirePermission(db, headers, ["donations.manage", "donations.create"]);
       if (auth.error) return auth.error;
       try {
-        const id = String(body.id ?? "").trim();
+        const rawId = String(body.id ?? "").trim();
+        const id = rawId || `DON-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
         const donorName = String(body.donorName ?? "Anonymous").trim();
         const category = String(body.category ?? "Food").trim();
         const boxes = toInt(body.boxes ?? 0, 0);
         const expiresInMinutes = toInt(body.expiresInMinutes ?? 360, 360);
+        const targetArea = String(body.targetArea ?? "").trim();
+        const partnerType = String(body.partnerType ?? "").trim();
         if (!id || boxes <= 0) throw new Error("Donation id and positive boxes are required");
         const preparedAt = new Date().toISOString();
         const expiresAt = new Date(Date.now() + expiresInMinutes * 60_000).toISOString();
@@ -677,15 +681,27 @@ export async function handleApiRequest({ db, method, path: rawPath, search = "",
               "ON CONFLICT(id) DO UPDATE SET donor_name=excluded.donor_name,category=excluded.category,total_boxes=excluded.total_boxes,remaining_boxes=excluded.remaining_boxes,prepared_at=excluded.prepared_at,expires_at=excluded.expires_at",
             [id, donorName, category, boxes, boxes, preparedAt, expiresAt]
           );
+          const extra = [
+            partnerType ? `partner=${partnerType}` : "",
+            targetArea ? `target=${targetArea}` : ""
+          ].filter(Boolean).join(" ");
           await appendAudit(
             tx,
             auth.session.username,
             "DONATION_CREATE",
-            `Created donation ${id} boxes=${boxes}`
+            `Created donation ${id} boxes=${boxes}${extra ? ` ${extra}` : ""}`
           );
         });
         const saved = await db.queryOne("SELECT * FROM donations WHERE id=?", [id]);
-        return { status: 201, body: { ok: true, donation: donationRowToJson(saved) } };
+        return {
+          status: 201,
+          body: {
+            ok: true,
+            donation: donationRowToJson(saved),
+            ...(targetArea ? { targetArea } : {}),
+            ...(partnerType ? { partnerType } : {})
+          }
+        };
       } catch (err) {
         return { status: 400, body: { ok: false, error: err.message || "Invalid donation." } };
       }
@@ -749,6 +765,8 @@ export async function handleApiRequest({ db, method, path: rawPath, search = "",
 
     const donationId = String(body.donationId ?? "").trim();
     const boxes = toInt(body.boxes ?? 1, 1);
+    const targetArea = String(body.targetArea ?? "").trim();
+    const recipientNote = String(body.recipientNote ?? "").trim();
     if (!donationId || boxes <= 0) {
       return { status: 409, body: { ok: false, error: "boxes must be > 0" } };
     }
@@ -769,14 +787,25 @@ export async function handleApiRequest({ db, method, path: rawPath, search = "",
         if (updated.changes !== 1) {
           throw new Error("Not enough boxes remaining");
         }
+        const dest = targetArea ? ` -> Sent to ${targetArea}` : "";
+        const note = recipientNote ? ` (${recipientNote})` : "";
         await appendAudit(
           tx,
           auth.session.username,
           "FOOD_CLAIMED",
-          `Claimed ${boxes} from ${donationId}`
+          `Claimed ${boxes} from ${donationId}${dest}${note}`
         );
       });
-      return { status: 200, body: { ok: true, actor: auth.session.username } };
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          actor: auth.session.username,
+          donationId,
+          boxes,
+          ...(targetArea ? { targetArea } : {})
+        }
+      };
     } catch (err) {
       return { status: 409, body: { ok: false, error: err.message || "Claim failed" } };
     }

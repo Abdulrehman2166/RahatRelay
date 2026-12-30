@@ -200,7 +200,7 @@ export function replayLastSpoken(opts = {}) {
   if (_lastSpokenText) speakText(_lastSpokenText, opts.lang || "auto", opts);
 }
 
-/** True when the user asked for reduced motion via UI toggle or OS setting. */
+/** True when the user asked for reduced motion via the OS / browser setting. */
 export function prefersReducedMotion() {
   return Boolean(
     (typeof document !== "undefined" && document.body?.classList?.contains("reduce-motion"))

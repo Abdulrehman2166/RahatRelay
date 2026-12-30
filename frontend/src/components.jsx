@@ -11,6 +11,7 @@ import {
   priorityBand,
   reverseGeocodeNominatim
 } from "./domain.js";
+import { getUiText } from "./i18n.js";
 
 export function Button({ tone = "solid", className = "", reduceMotion = false, ...props }) {
   const systemReduced = useReducedMotion();
@@ -300,34 +301,14 @@ export function SituationMap({ requests, resources, severity, routePlan, reduceM
   );
 }
 
-export function GuideAccordion({ reduceMotion }) {
-  const sections = [
-    {
-      value: "community",
-      title: "I need help",
-      body: "Open Request help, enter a nearby landmark and the number of people, choose the main need, then send. Your ticket appears in Track request. No account is needed."
-    },
-    {
-      value: "team",
-      title: "I am on the response team",
-      body: "Sign in with an authorized team account. Review the priority queue, select a pending request, then assign a free team or use Recommended Team. The server checks your permission."
-    },
-    {
-      value: "offline",
-      title: "The connection is unreliable",
-      body: "Use Go Offline to store tickets locally. When online again, Sync Outbox sends queued requests with their original UUIDs, avoiding duplicate tickets."
-    },
-    {
-      value: "overview",
-      title: "I am presenting the project",
-      body: "Run the non-destructive Crisis Surge drill, show the live map and queue, verify the activity ledger, and explain how the coordination desk supports your community."
-    }
-  ];
+export function GuideAccordion({ reduceMotion, lang = "en" }) {
+  const t = getUiText(lang);
+  const sections = t.guide.sections || [];
 
   return (
     <Accordion.Root className="guide-accordion" multiple>
-      {sections.map((section) => (
-        <Accordion.Item key={section.value} value={section.value} className="guide-item">
+      {sections.map((section, index) => (
+        <Accordion.Item key={`guide-${index}`} value={`guide-${index}`} className="guide-item">
           <Accordion.Header className="guide-header">
             <Accordion.Trigger className="guide-trigger" data-reduce-motion={reduceMotion}>
               <span>{section.title}</span><span className="guide-chevron" aria-hidden="true">+</span>

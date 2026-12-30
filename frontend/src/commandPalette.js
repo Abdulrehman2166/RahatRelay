@@ -13,8 +13,7 @@ export const PALETTE_QUICK_ACTIONS = [
   { id: "rahat-ai", label: "Open Rahat AI", keywords: "assistant voice intake companion help", action: "rahat-ai" },
   { id: "copilot", label: "Open Copilot", keywords: "coordinator desk grounded answers", action: "copilot" },
   { id: "verify-ledger", label: "Verify Ledger", keywords: "audit sha-256 integrity chain tamper", action: "verify-ledger", permission: "audit.verify" },
-  { id: "crisis-surge", label: "Run Crisis Surge", keywords: "training load test drill simulator", action: "crisis-surge", permission: "demo.surge" },
-  { id: "toggle-motion", label: "Toggle Reduce Animations", keywords: "motion accessibility calm display", action: "toggle-motion" }
+  { id: "crisis-surge", label: "Run Crisis Surge", keywords: "training load test drill simulator", action: "crisis-surge", permission: "demo.surge" }
 ];
 
 /**

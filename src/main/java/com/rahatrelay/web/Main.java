@@ -62,6 +62,8 @@ public class Main {
         ensureUser(auth, users, "admin", "admin123", "Ayesha Khan", UserRole.ADMIN);
         ensureUser(auth, users, "coord", "coord123", "Bilal Ahmed", UserRole.COORDINATOR);
         ensureUser(auth, users, "volunteer", "vol123", "Sara Malik", UserRole.VOLUNTEER);
+        ensureUser(auth, users, "hotel", "hotel123", "Crescent Hotel & Kitchen", UserRole.DONOR);
+        ensureUser(auth, users, "mart", "mart123", "Al-Noor Super Mart", UserRole.DONOR);
         ensureUser(auth, users, "electrician", "electric123", "Raza Electrical", UserRole.PROVIDER);
         ensureUser(auth, users, "plumber", "plumber123", "Zainab Plumbing", UserRole.PROVIDER);
         ensureUser(auth, users, "sanitary", "sanitary123", "Hamza Sanitary Works", UserRole.PROVIDER);

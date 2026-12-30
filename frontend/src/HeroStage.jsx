@@ -24,6 +24,7 @@ import {
   useTransform,
 } from "framer-motion";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { getUiText } from "./i18n.js";
 
 // ─── Shared spring config ────────────────────────────────────────────────────
 const SP = { stiffness: 160, damping: 32, mass: 0.9 };
@@ -291,22 +292,32 @@ function HowStepCard({ step, index, scrollYProgress, rm }) {
   );
 }
 
-function HowItWorks({ rm }) {
+function HowItWorks({ rm, lang = "en" }) {
   const ref = useRef(null);
   const { scrollYProgress } = useScroll({ target: ref, offset: ["start end", "end start"] });
+  const t = getUiText(lang);
+  const steps = lang === "ur"
+    ? t.home.cards.slice(0, 3).map((c, idx) => ({
+        num: `0${idx + 1}`,
+        icon: HOW_STEPS[idx].icon,
+        title: c.title,
+        desc: c.desc,
+        color: HOW_STEPS[idx].color
+      }))
+    : HOW_STEPS;
   return (
     <div ref={ref} className="hs-how-section">
       <motion.p className="eyebrow" style={{ textAlign: "center", marginBottom: 10 }}
         initial={{ opacity: 0 }} whileInView={{ opacity: 1 }} viewport={{ once: true }}>
-        HOW IT WORKS
+        {lang === "ur" ? "استعمال کا آسان طریقہ" : "HOW IT WORKS"}
       </motion.p>
       <motion.h2 className="hs-section-h2"
         initial={{ opacity: 0, y: 20 }} whileInView={{ opacity: 1, y: 0 }}
         viewport={{ once: true }} transition={{ duration: 0.5 }}>
-        Three steps to get help
+        {lang === "ur" ? "تین آسان مراحل میں فوری مدد" : "Three steps to get help"}
       </motion.h2>
       <div className="hs-how-grid">
-        {HOW_STEPS.map((step, i) => (
+        {steps.map((step, i) => (
           <HowStepCard key={step.num} step={step} index={i} scrollYProgress={scrollYProgress} rm={rm} />
         ))}
       </div>
@@ -315,12 +326,13 @@ function HowItWorks({ rm }) {
 }
 
 // ─── Live KPI bar ─────────────────────────────────────────────────────────────
-function KpiBar({ pending, assigned, free, food, auditCount, rm }) {
+function KpiBar({ pending, assigned, free, food, auditCount, rm, lang = "en" }) {
+  const tk = getUiText(lang).home.kpis;
   const kpis = [
-    { label: "Help requests today", val: pending + assigned, color: "#FF7A68" },
-    { label: "Active rescue units",  val: free,              color: "#EAD6B7" },
-    { label: "Food boxes ready",     val: food,              color: "#52c789" },
-    { label: "Actions recorded",     val: auditCount,        color: "#7daeff" },
+    { label: tk.requests,                                             val: pending + assigned, color: "#FF7A68" },
+    { label: lang === "ur" ? "تیار یونٹس" : "Active rescue units",    val: free,               color: "#EAD6B7" },
+    { label: tk.food,                                                 val: food,               color: "#52c789" },
+    { label: tk.audit,                                                val: auditCount,         color: "#7daeff" },
   ];
   return (
     <div className="hs-kpi-bar">
@@ -431,6 +443,8 @@ export default function HeroStage({
   auditCount = 0,
   isSignedIn = false,
   username = "",
+  displayName = "",
+  lang = "en",
   live = false,
   onNavigate,
   onOpenVoice,
@@ -477,7 +491,11 @@ export default function HeroStage({
 
   const onLeave = useCallback(() => { rx.set(0); ry.set(0); }, [rx, ry]);
 
-  const greeting = isSignedIn ? `Assalam-o-Alaikum, ${username}!` : null;
+  const who = displayName || username;
+  const greeting = isSignedIn
+    ? (lang === "ur" ? `السلام علیکم، ${who}!` : `Assalam-o-Alaikum, ${who}!`)
+    : null;
+  const t = getUiText(lang);
 
   return (
     <div ref={rootRef} className="hs-root">
@@ -521,42 +539,43 @@ export default function HeroStage({
                 <motion.span className="hs-dot-pulse"
                   animate={rmRender ? {} : { scale: [1, 1.5, 1], opacity: [1, 0.4, 1] }}
                   transition={{ duration: 2, repeat: Infinity }} />
-                FLOOD RESCUE & COMMUNITY HELP DESK
+                {t.home.eyebrow}
               </p>
 
               <motion.h1 className="hs-h1"
                 initial={{ opacity: 0, y: 32 }} animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.72, ease: [0.22, 1, 0.36, 1] }}>
-                Got a problem?<br />
-                <span className="hs-h1-accent">We'll send help.</span>
+                {t.home.titleLead}<br />
+                <span className="hs-h1-accent">{t.home.titleAccent}</span>
               </motion.h1>
 
               <motion.p className="hs-tagline"
                 initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.72, delay: 0.14, ease: [0.22, 1, 0.36, 1] }}>
-                RahatRelay connects flood victims and citizens with rescue teams, relief food,
-                and emergency services — in seconds, even without internet.
+                {t.home.tagline}
               </motion.p>
 
               <motion.div className="hs-cta-row"
                 initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.65, delay: 0.26, ease: [0.22, 1, 0.36, 1] }}>
                 <MagBtn className="cta-primary" onClick={() => onNavigate("resident")} rm={rm}>
-                  🆘 I need help now
+                  🆘 {t.home.ctaHelp}
                 </MagBtn>
-                <MagBtn className="cta-secondary" onClick={() => onNavigate("tracker")} rm={rm}>
-                  📋 Track my request
+                <MagBtn className="cta-secondary" onClick={() => onNavigate("relief")} rm={rm}>
+                  🍲 {t.home.ctaFood}
+                </MagBtn>
+                <MagBtn className="cta-secondary" onClick={() => onNavigate(isSignedIn ? "tracker" : "account")} rm={rm}>
+                  {isSignedIn ? `📋 ${t.nav.pages.tracker}` : `🔐 ${t.home.ctaSignIn}`}
                 </MagBtn>
                 <MagBtn className="cta-ai" onClick={onOpenVoice} rm={rm}>
-                  🎙 Speak to Rahat AI
+                  🎙 {t.home.ctaAi}
                 </MagBtn>
               </motion.div>
 
               <div className="hs-trust">
-                <span>✓ No account needed</span>
-                <span>✓ Works offline</span>
-                <span>✓ Available in Urdu</span>
-                <span>✓ Your data stays local</span>
+                {t.home.trust.map((item) => (
+                  <span key={item}>✓ {item}</span>
+                ))}
               </div>
             </div>
           </div>
@@ -567,10 +586,10 @@ export default function HeroStage({
       <KpiBar
         pending={pendingCount} assigned={assignedCount}
         free={freeResourceCount} food={foodBoxCount}
-        auditCount={auditCount} rm={rmRender}
+        auditCount={auditCount} rm={rmRender} lang={lang}
       />
 
-      <HowItWorks rm={rmRender} />
+      <HowItWorks rm={rmRender} lang={lang} />
 
       <FlowTrack rm={rmRender} />
 

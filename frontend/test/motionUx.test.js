@@ -59,7 +59,6 @@ test("palette hides permission-gated quick actions the user lacks", () => {
   const publicItems = buildPaletteItems({ pageGroups: [], canViewPage: () => true, permissions: [] });
   const ids = publicItems.map((item) => item.id);
   assert.ok(ids.includes("action:rahat-ai"));
-  assert.ok(ids.includes("action:toggle-motion"));
   assert.ok(!ids.includes("action:verify-ledger"));
   assert.ok(!ids.includes("action:crisis-surge"));
 
@@ -111,5 +110,5 @@ test("nextIndex wraps around in both directions", () => {
 
 test("PALETTE_QUICK_ACTIONS exposes the promised set", () => {
   const actions = PALETTE_QUICK_ACTIONS.map((action) => action.action);
-  assert.deepEqual(actions, ["rahat-ai", "copilot", "verify-ledger", "crisis-surge", "toggle-motion"]);
+  assert.deepEqual(actions, ["rahat-ai", "copilot", "verify-ledger", "crisis-surge"]);
 });

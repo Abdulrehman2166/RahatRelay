@@ -34,6 +34,13 @@ public class FoodClaimService {
     }
 
     public boolean claim(String donationId, int boxes, String actor) {
+        return claim(donationId, boxes, actor, null, null);
+    }
+
+    /**
+     * Claims food or essential items for delivery to an affected flood sector or shelter.
+     */
+    public boolean claim(String donationId, int boxes, String actor, String targetArea, String recipientNote) {
         if (boxes <= 0) throw new ValidationException("boxes must be > 0");
         donations.findById(donationId).orElseThrow(() -> new ValidationException("Donation not found"));
 
@@ -56,8 +63,17 @@ public class FoodClaimService {
                 audit.record(actor, "CLAIM_CONFLICT", "Not enough boxes in " + donationId);
                 throw new ResourceUnavailableException("Not enough boxes remaining");
             }
-            audit.record(actor, "FOOD_CLAIMED", "Claimed " + boxes + " from " + donationId);
-            events.publish("donation.claimed:" + donationId + ":" + boxes);
+            String areaClean = targetArea == null ? "" : targetArea.trim();
+            String noteClean = recipientNote == null ? "" : recipientNote.trim();
+            StringBuilder details = new StringBuilder("Claimed ").append(boxes).append(" from ").append(donationId);
+            if (!areaClean.isBlank()) {
+                details.append(" -> Sent to ").append(areaClean);
+            }
+            if (!noteClean.isBlank()) {
+                details.append(" (").append(noteClean).append(")");
+            }
+            audit.record(actor, "FOOD_CLAIMED", details.toString());
+            events.publish("donation.claimed:" + donationId + ":" + boxes + (areaClean.isBlank() ? "" : ":" + areaClean));
             return true;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

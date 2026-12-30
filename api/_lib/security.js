@@ -111,13 +111,15 @@ const ROLE_MAP = {
   RESIDENT: new Set([...BASIC_OPERATIONS, "profile.read", "profile.update"]),
   VOLUNTEER: new Set([
     ...BASIC_OPERATIONS,
+    "donations.create",
+    "donations.claim",
     "profile.read",
     "profile.update",
     "volunteer.availability.update",
     "volunteer.runs.read",
     "volunteer.runs.update"
   ]),
-  DONOR: new Set([...BASIC_OPERATIONS, "donations.create", "profile.read", "profile.update"]),
+  DONOR: new Set([...BASIC_OPERATIONS, "donations.create", "donations.claim", "profile.read", "profile.update"]),
   SHELTER_MANAGER: new Set([
     ...BASIC_OPERATIONS,
     "donations.claim",

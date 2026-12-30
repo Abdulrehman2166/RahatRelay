@@ -66,6 +66,8 @@ public final class RolePermissions {
                 Permission.PROFILE_UPDATE
         )));
         permissions.put(UserRole.VOLUNTEER, union(BASIC_OPERATIONS, EnumSet.of(
+                Permission.DONATIONS_CREATE,
+                Permission.DONATIONS_CLAIM,
                 Permission.PROFILE_READ,
                 Permission.PROFILE_UPDATE,
                 Permission.VOLUNTEER_AVAILABILITY_UPDATE,
@@ -74,6 +76,7 @@ public final class RolePermissions {
         )));
         permissions.put(UserRole.DONOR, union(BASIC_OPERATIONS, EnumSet.of(
                 Permission.DONATIONS_CREATE,
+                Permission.DONATIONS_CLAIM,
                 Permission.PROFILE_READ,
                 Permission.PROFILE_UPDATE
         )));

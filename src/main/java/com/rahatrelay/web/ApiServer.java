@@ -669,25 +669,39 @@ public class ApiServer {
                 return;
             }
             if ("POST".equals(ex.getRequestMethod())) {
-                Session session = requirePermission(ex, Permission.DONATIONS_MANAGE);
+                Session session = requireAnyPermission(ex, Permission.DONATIONS_MANAGE, Permission.DONATIONS_CREATE);
                 if (session == null) return;
                 Map<String, Object> body = JsonUtil.parseFlatObject(readBody(ex));
+                String rawId = str(body.get("id"));
+                String donationId = rawId.isBlank()
+                        ? "DON-" + UUID.randomUUID().toString().substring(0, 6).toUpperCase(java.util.Locale.ROOT)
+                        : rawId;
                 int boxes = toInt(body.getOrDefault("boxes", 0), 0);
                 long expiresInMinutes = body.get("expiresInMinutes") != null
                         ? Long.parseLong(String.valueOf(body.get("expiresInMinutes")))
                         : 360L;
+                String targetArea = str(body.getOrDefault("targetArea", ""));
+                String partnerType = str(body.getOrDefault("partnerType", ""));
                 Instant now = clock.now();
                 Donation d = new Donation(
-                        str(body.get("id")),
+                        donationId,
                         str(body.getOrDefault("donorName","Anonymous")),
                         str(body.getOrDefault("category","Food")),
                         boxes, boxes,
                         now, now.plusSeconds(expiresInMinutes * 60L)
                 );
                 donationRepo.save(d);
-                auditService.record(session.username, "DONATION_CREATE", "Created donation " + d.id() + " boxes=" + boxes);
+                StringBuilder details = new StringBuilder("Created donation ").append(d.id()).append(" boxes=").append(boxes);
+                if (!partnerType.isBlank()) details.append(" partner=").append(partnerType);
+                if (!targetArea.isBlank()) details.append(" target=").append(targetArea);
+                auditService.record(session.username, "DONATION_CREATE", details.toString());
                 events.publish("Donation created: " + d.id());
-                sendJson(ex, 201, Map.of("ok", true, "donation", donationToMap(d)));
+                Map<String, Object> res = new LinkedHashMap<>();
+                res.put("ok", true);
+                res.put("donation", donationToMap(d));
+                if (!targetArea.isBlank()) res.put("targetArea", targetArea);
+                if (!partnerType.isBlank()) res.put("partnerType", partnerType);
+                sendJson(ex, 201, res);
                 return;
             }
             sendJson(ex, 405, Map.of("error","Method not allowed"));
@@ -776,9 +790,17 @@ public class ApiServer {
             Map<String, Object> body = JsonUtil.parseFlatObject(readBody(ex));
             String donationId = str(body.get("donationId"));
             int boxes = toInt(body.getOrDefault("boxes", 1), 1);
+            String targetArea = str(body.getOrDefault("targetArea", ""));
+            String recipientNote = str(body.getOrDefault("recipientNote", ""));
             String actor = session.username;
-            boolean ok = foodClaimService.claim(donationId, boxes, actor);
-            sendJson(ex, 200, Map.of("ok", ok, "actor", actor));
+            boolean ok = foodClaimService.claim(donationId, boxes, actor, targetArea, recipientNote);
+            Map<String, Object> res = new LinkedHashMap<>();
+            res.put("ok", ok);
+            res.put("actor", actor);
+            res.put("donationId", donationId);
+            res.put("boxes", boxes);
+            if (!targetArea.isBlank()) res.put("targetArea", targetArea);
+            sendJson(ex, 200, res);
         } catch (Exception e) {
             sendJson(ex, 409, Map.of("ok", false, "error", e.getMessage()));
         }
@@ -1371,12 +1393,18 @@ public class ApiServer {
     }
 
     private Session requirePermission(HttpExchange ex, Permission permission) throws IOException {
+        return requireAnyPermission(ex, permission);
+    }
+
+    private Session requireAnyPermission(HttpExchange ex, Permission... permissions) throws IOException {
         Session s = optionalSession(ex);
         if (s == null) {
             sendJson(ex, 401, Map.of("ok", false, "error", "Sign-in required."));
             return null;
         }
-        if (RolePermissions.allows(s.role, permission)) return s;
+        for (Permission permission : permissions) {
+            if (RolePermissions.allows(s.role, permission)) return s;
+        }
         sendJson(ex, 403, Map.of("ok", false, "error", "You do not have permission for this action."));
         return null;
     }

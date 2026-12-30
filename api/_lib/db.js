@@ -673,6 +673,8 @@ async function runSchemaAndSeed(adapter, isPg) {
     ["admin", "admin123", "ADMIN", "Ayesha Khan"],
     ["coord", "coord123", "COORDINATOR", "Bilal Ahmed"],
     ["volunteer", "vol123", "VOLUNTEER", "Sara Malik"],
+    ["hotel", "hotel123", "DONOR", "Crescent Hotel & Kitchen"],
+    ["mart", "mart123", "DONOR", "Al-Noor Super Mart"],
     ["electrician", "electric123", "PROVIDER", "Raza Electrical"],
     ["plumber", "plumber123", "PROVIDER", "Zainab Plumbing"],
     ["sanitary", "sanitary123", "PROVIDER", "Hamza Sanitary Works"],
