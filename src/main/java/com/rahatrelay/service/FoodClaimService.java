@@ -51,7 +51,7 @@ public class FoodClaimService {
                 throw new ResourceUnavailableException("Cannot claim expired donation batch: " + donationId);
             }
 
-            boolean ok = donations.claimIfAvailable(donationId, boxes);
+            boolean ok = donations.claimIfAvailable(donationId, boxes, now);
             if (!ok) {
                 audit.record(actor, "CLAIM_CONFLICT", "Not enough boxes in " + donationId);
                 throw new ResourceUnavailableException("Not enough boxes remaining");

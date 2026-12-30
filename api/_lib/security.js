@@ -95,7 +95,16 @@ const ALL_PERMISSIONS = [
   "reports.read",
   "tenants.manage",
   "system.demo",
-  "demo.surge"
+  "demo.surge",
+  "listings.create",
+  "listings.approve"
+];
+
+const PROVIDER_OPERATIONS = [
+  ...BASIC_OPERATIONS,
+  "profile.read",
+  "profile.update",
+  "listings.create"
 ];
 
 const ROLE_MAP = {
@@ -117,6 +126,7 @@ const ROLE_MAP = {
     "profile.read",
     "profile.update"
   ]),
+  PROVIDER: new Set(PROVIDER_OPERATIONS),
   COORDINATOR: new Set(COORDINATOR_OPERATIONS),
   AGENCY_ADMIN: new Set(AGENCY_ADMIN_OPERATIONS),
   AUDITOR: new Set([

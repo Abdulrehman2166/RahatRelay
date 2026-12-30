@@ -9,6 +9,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HexFormat;
@@ -37,40 +38,40 @@ public class SqliteSessionRepository {
 
     public Optional<SessionInfo> findActive(String rawToken, Instant now, Duration slidingLifetime) {
         String tokenHash = hashToken(rawToken);
-        try (Connection c = db.connect()) {
-            c.setAutoCommit(false);
-            String sql = "SELECT s.username,s.created_at,u.role FROM sessions s " +
-                    "JOIN users u ON u.username=s.username " +
-                    "WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>? AND u.status='ACTIVE'";
-            SessionInfo info;
-            try (PreparedStatement ps = c.prepareStatement(sql)) {
-                ps.setString(1, tokenHash);
-                ps.setString(2, now.toString());
-                try (ResultSet rs = ps.executeQuery()) {
-                    if (!rs.next()) {
-                        c.rollback();
-                        return Optional.empty();
+        // BEGIN IMMEDIATE avoids a deferred-transaction SELECT->UPDATE lock upgrade deadlock.
+        try (Connection c = db.connect(); Statement tx = c.createStatement()) {
+            tx.execute("BEGIN IMMEDIATE");
+            try {
+                String sql = "SELECT s.username,s.created_at,u.role FROM sessions s " +
+                        "JOIN users u ON u.username=s.username " +
+                        "WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>? AND u.status='ACTIVE'";
+                SessionInfo info;
+                try (PreparedStatement ps = c.prepareStatement(sql)) {
+                    ps.setString(1, tokenHash);
+                    ps.setString(2, now.toString());
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (!rs.next()) return Optional.empty();
+                        info = new SessionInfo(
+                                rawToken,
+                                rs.getString("username"),
+                                UserRole.valueOf(rs.getString("role")),
+                                Instant.parse(rs.getString("created_at"))
+                        );
                     }
-                    info = new SessionInfo(
-                            rawToken,
-                            rs.getString("username"),
-                            UserRole.valueOf(rs.getString("role")),
-                            Instant.parse(rs.getString("created_at"))
-                    );
                 }
-            }
-            try (PreparedStatement ps = c.prepareStatement(
-                    "UPDATE sessions SET last_seen_at=?,expires_at=? WHERE token_hash=? AND revoked_at IS NULL")) {
-                ps.setString(1, now.toString());
-                ps.setString(2, now.plus(slidingLifetime).toString());
-                ps.setString(3, tokenHash);
-                if (ps.executeUpdate() != 1) {
-                    c.rollback();
-                    return Optional.empty();
+                try (PreparedStatement ps = c.prepareStatement(
+                        "UPDATE sessions SET last_seen_at=?,expires_at=? WHERE token_hash=? AND revoked_at IS NULL")) {
+                    ps.setString(1, now.toString());
+                    ps.setString(2, now.plus(slidingLifetime).toString());
+                    ps.setString(3, tokenHash);
+                    if (ps.executeUpdate() != 1) return Optional.empty();
                 }
+                tx.execute("COMMIT");
+                return Optional.of(info);
+            } catch (RuntimeException | SQLException e) {
+                try { tx.execute("ROLLBACK"); } catch (SQLException ignored) { /* closed below */ }
+                throw e;
             }
-            c.commit();
-            return Optional.of(info);
         } catch (SQLException e) {
             throw new StorageException("Could not read session", e);
         }

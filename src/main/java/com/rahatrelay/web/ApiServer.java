@@ -47,11 +47,26 @@ public class ApiServer {
     private final CrisisSurgeService crisisSurgeService;
     private final ExpiryService expiryService;
     private final FloodRoutingService floodRoutingService;
+    private final RahatAiService rahatAiService;
+    private final SqliteServiceListingRepository listingRepo;
+    private final SqliteHomeRequestRepository homeRequestRepo;
+    private final HomeAdvisorService homeAdvisorService;
+    private final HomeBookingService homeBookingService;
     private final Clock clock;
+    // True when no real SMS provider is configured, so the OTP code may be echoed back for local
+    // testing. When a live gateway (Twilio) is active the code is never returned in the response.
+    private final boolean smsOffline;
     private final EventBus<String> events;
     private final SseHub sse = new SseHub();
     private final String dbPath;
     private static final java.time.Duration SESSION_LIFETIME = java.time.Duration.ofHours(8);
+    private static final int MAX_BODY_BYTES = 256 * 1024;
+    private static final int AI_REQUESTS_PER_MINUTE = 30;
+    private final java.util.concurrent.ConcurrentHashMap<String, long[]> aiRateLimits = new java.util.concurrent.ConcurrentHashMap<>();
+    // Static assets are read from the classpath once and served from memory with ETag revalidation.
+    private final java.util.concurrent.ConcurrentHashMap<String, byte[]> staticCache = new java.util.concurrent.ConcurrentHashMap<>();
+    // Pre-compressed gzip variants of text assets are also cached so each request is a memcpy.
+    private final java.util.concurrent.ConcurrentHashMap<String, byte[]> gzipCache = new java.util.concurrent.ConcurrentHashMap<>();
 
     public ApiServer(int port, Database db) throws IOException {
         this("127.0.0.1", port, db, "rahatrelay.db");
@@ -80,9 +95,13 @@ public class ApiServer {
         this.expiryService = new ExpiryService(donationRepo, requestRepo, this.clock, auditService, events);
         this.floodRoutingService = new FloodRoutingService();
         this.authService = new AuthService(userRepo, new PasswordHasher());
+        // Use real Twilio SMS only when its keys are configured; otherwise record messages offline.
+        SmsGateway smsGateway = TwilioSmsGateway.fromEnv();
+        this.smsOffline = smsGateway == null;
+        if (smsGateway == null) smsGateway = new FakeSmsGateway();
         this.otpService = new OtpService(
                 new SqliteOtpChallengeRepository(db),
-                new FakeSmsGateway(),
+                smsGateway,
                 this.clock,
                 new PasswordHasher()
         );
@@ -95,6 +114,15 @@ public class ApiServer {
         this.autoMatchService = new AutoMatchService();
         this.smsBridgeParser = new SmsBridgeParser();
         this.crisisSurgeService = new CrisisSurgeService(requestService, auditService, events, this.clock);
+        this.listingRepo = new SqliteServiceListingRepository(db);
+        this.rahatAiService = new RahatAiService(
+                requestService, resourceRepo, donationRepo, auditRepo,
+                floodRoutingService, expiryService, new TriageService(), this.clock,
+                () -> listingRepo.findApproved(null, null)
+        );
+        this.homeRequestRepo = new SqliteHomeRequestRepository(db);
+        this.homeAdvisorService = new HomeAdvisorService();
+        this.homeBookingService = new HomeBookingService(listingRepo, homeRequestRepo, auditService, this.clock);
 
         events.subscribe(msg -> sse.broadcast("update", JsonUtil.obj(Map.of("message", msg, "at", Instant.now().toString()))));
 
@@ -102,6 +130,10 @@ public class ApiServer {
         executor = java.util.concurrent.Executors.newCachedThreadPool();
         server.setExecutor(executor);
         server.createContext("/api/health", this::health);
+        server.createContext("/api/ai/chat", this::aiChat);
+        server.createContext("/api/home/advise", this::homeAdvise);
+        server.createContext("/api/home/requests", this::homeRequests);
+        server.createContext("/api/listings", this::listings);
         server.createContext("/api/requests", this::requests);
         server.createContext("/api/sms-bridge", this::smsBridge);
         server.createContext("/api/demo/surge", this::demoSurge);
@@ -112,6 +144,8 @@ public class ApiServer {
         server.createContext("/api/claim-food", this::claimFood);
         server.createContext("/api/audit", this::audit);
         server.createContext("/api/login", this::login);
+        server.createContext("/api/register", this::register);
+        server.createContext("/api/tts", this::tts);
         server.createContext("/api/auth/otp/request", this::requestOtp);
         server.createContext("/api/auth/otp/verify", this::verifyOtp);
         server.createContext("/api/invites", this::invites);
@@ -119,6 +153,7 @@ public class ApiServer {
         server.createContext("/api/admin/users/status", this::updateAccountStatus);
         server.createContext("/api/logout", this::logout);
         server.createContext("/api/me", this::me);
+        server.createContext("/api/profile/name", this::profileName);
         server.createContext("/api/events", this::eventsEndpoint);
         server.createContext("/", this::staticFile);
     }
@@ -127,13 +162,14 @@ public class ApiServer {
     public void stop() {
         sse.closeAll();
         server.stop(0);
+        // Shut down surge tasks first so no scheduled check can reopen the SQLite file after teardown.
+        crisisSurgeService.close();
         executor.shutdownNow();
         try {
             executor.awaitTermination(2, java.util.concurrent.TimeUnit.SECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
-        crisisSurgeService.close();
     }
     public int port() { return server.getAddress().getPort(); }
 
@@ -152,6 +188,267 @@ public class ApiServer {
         out.put("sseSupported", true);
         out.put("database", dbInfo);
         sendJson(ex, 200, out);
+    }
+
+    @SuppressWarnings("unchecked")
+    private void aiChat(HttpExchange ex) throws IOException {
+        if ("OPTIONS".equalsIgnoreCase(ex.getRequestMethod())) { sendJson(ex, 204, Map.of("ok", true)); return; }
+        if (!"POST".equals(ex.getRequestMethod())) {
+            sendJson(ex, 405, errorMap("Method not allowed", "Method not allowed"));
+            return;
+        }
+        String clientKey = ex.getRemoteAddress() == null ? "local" : ex.getRemoteAddress().getAddress().getHostAddress();
+        long nowMs = System.currentTimeMillis();
+        long[] counter = aiRateLimits.computeIfAbsent(clientKey, k -> new long[]{nowMs, 0});
+        synchronized (counter) {
+            if (nowMs - counter[0] > 60_000) { counter[0] = nowMs; counter[1] = 0; }
+            if (++counter[1] > AI_REQUESTS_PER_MINUTE) {
+                sendJson(ex, 429, errorMap("Too many AI messages. Please wait a moment.", "Rate limit exceeded."));
+                return;
+            }
+        }
+        try {
+            Map<String, Object> body = JsonUtil.parseObject(readBody(ex));
+            String mode = str(body.getOrDefault("mode", RahatAiService.MODE_RESIDENT)).trim();
+            if (RahatAiService.MODE_COPILOT.equalsIgnoreCase(mode)) {
+                Session session = requirePermission(ex, Permission.REQUESTS_ASSIGN);
+                if (session == null) return;
+            }
+            String language = str(body.getOrDefault("language", "auto"));
+            String message = str(body.get("message"));
+            List<Map<String, Object>> history = new ArrayList<>();
+            if (body.get("conversationHistory") instanceof List<?> rawList) {
+                for (Object item : rawList) {
+                    if (item instanceof Map<?, ?> m) history.add((Map<String, Object>) m);
+                }
+            }
+            Map<String, Object> currentSlots = body.get("currentSlots") instanceof Map<?, ?> m
+                    ? (Map<String, Object>) m : Map.of();
+
+            RahatAiService.ChatResponse res = rahatAiService.chat(new RahatAiService.ChatRequest(
+                    mode, language, message, history, currentSlots
+            ));
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("ok", true);
+            out.put("reply", res.reply());
+            out.put("language", res.language());
+            out.put("extractedSlots", res.extractedSlots());
+            out.put("missingSlots", res.missingSlots());
+            out.put("readyToSubmit", res.readyToSubmit());
+            out.put("suggestedAction", res.suggestedAction());
+            out.put("engineUsed", res.engineUsed());
+            out.put("dataReferences", res.dataReferences());
+            out.put("safetyLevel", res.safetyLevel());
+            out.put("solutionPlan", res.solutionPlan());
+            out.put("suggestedServices", res.suggestedServices());
+            sendJson(ex, 200, out);
+        } catch (Exception e) {
+            LOGGER.log(Level.WARNING, "Rahat AI chat error", e);
+            sendJson(ex, 400, errorMap(e.getMessage(), "Could not process AI request."));
+        }
+    }
+
+    private void homeAdvise(HttpExchange ex) throws IOException {
+        if ("OPTIONS".equalsIgnoreCase(ex.getRequestMethod())) { sendJson(ex, 204, Map.of("ok", true)); return; }
+        if (!"POST".equals(ex.getRequestMethod())) { sendJson(ex, 405, errorMap("Method not allowed", "Method not allowed")); return; }
+        try {
+            Map<String, Object> body = JsonUtil.parseFlatObject(readBody(ex));
+            String issue = str(body.get("issue"));
+            if (issue.trim().length() < 3) {
+                sendJson(ex, 400, errorMap("Describe your problem in at least 3 characters.", "Invalid problem description."));
+                return;
+            }
+            String category = str(body.getOrDefault("category", "AUTO"));
+            String language = str(body.getOrDefault("language", "auto"));
+            Map<String, Object> advice = homeAdvisorService.adviseAsMap(
+                    issue, category, language, listingRepo.findApproved(null, null));
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("ok", true);
+            out.putAll(advice);
+            sendJson(ex, 200, out);
+        } catch (Exception e) {
+            sendJson(ex, 400, errorMap(e.getMessage(), "Could not prepare a solution plan."));
+        }
+    }
+
+    private void listings(HttpExchange ex) throws IOException {
+        if ("OPTIONS".equalsIgnoreCase(ex.getRequestMethod())) { sendJson(ex, 204, Map.of("ok", true)); return; }
+        try {
+            String path = ex.getRequestURI().getPath();
+            String method = ex.getRequestMethod();
+            if ("GET".equals(method)) {
+                Map<String, String> query = queryParams(ex);
+                boolean includeAll = "true".equalsIgnoreCase(query.getOrDefault("all", "false"));
+                boolean mine = "true".equalsIgnoreCase(query.getOrDefault("mine", "false"));
+                List<ServiceListing> rows;
+                if (includeAll) {
+                    Session session = requirePermission(ex, Permission.LISTINGS_APPROVE);
+                    if (session == null) return;
+                    rows = listingRepo.findAll();
+                } else if (mine) {
+                    Session session = requirePermission(ex, Permission.LISTINGS_CREATE);
+                    if (session == null) return;
+                    rows = listingRepo.findByProvider(session.username);
+                } else {
+                    rows = listingRepo.findApproved(query.get("category"), query.get("area"));
+                }
+                sendJson(ex, 200, Map.of("ok", true, "items", rows.stream()
+                        .map(HomeAdvisorService::listingToMap).collect(Collectors.toList())));
+                return;
+            }
+            if ("POST".equals(method) && path.startsWith("/api/listings/")) {
+                String tail = path.substring("/api/listings/".length());
+                if (tail.endsWith("/approve") || tail.endsWith("/suspend")) {
+                    Session session = requirePermission(ex, Permission.LISTINGS_APPROVE);
+                    if (session == null) return;
+                    String id = tail.substring(0, tail.lastIndexOf('/'));
+                    boolean approve = tail.endsWith("/approve");
+                    ServiceListing updated = approve
+                            ? homeBookingService.setListingStatus(id, ListingStatus.PENDING, ListingStatus.APPROVED, session.username)
+                            : homeBookingService.setListingStatus(id, ListingStatus.APPROVED, ListingStatus.SUSPENDED, session.username);
+                    sendJson(ex, 200, Map.of("ok", true, "listing", HomeAdvisorService.listingToMap(updated)));
+                    return;
+                }
+            }
+            if ("POST".equals(method)) {
+                Session session = requirePermission(ex, Permission.LISTINGS_CREATE);
+                if (session == null) return;
+                Map<String, Object> body = JsonUtil.parseFlatObject(readBody(ex));
+                User user = userRepo.findByUsername(session.username).orElseThrow();
+                boolean autoApprove = RolePermissions.allows(user.role(), Permission.LISTINGS_APPROVE);
+                ServiceListing created = homeBookingService.createListing(
+                        session.username, user.displayName(),
+                        str(body.get("category")), str(body.get("title")), str(body.get("description")),
+                        str(body.get("area")), str(body.get("phone")),
+                        toInt(body.get("pkrMin"), 0), toInt(body.get("pkrMax"), 0), autoApprove);
+                sendJson(ex, 201, Map.of("ok", true, "listing", HomeAdvisorService.listingToMap(created)));
+                return;
+            }
+            sendJson(ex, 405, errorMap("Method not allowed", "Method not allowed"));
+        } catch (HomeBookingService.NotFoundException e) {
+            sendJson(ex, 404, errorMap(e.getMessage(), "Not found."));
+        } catch (HomeBookingService.ConflictException e) {
+            sendJson(ex, 409, errorMap(e.getMessage(), "Status conflict."));
+        } catch (IllegalArgumentException e) {
+            sendJson(ex, 400, errorMap(e.getMessage(), "Invalid listing."));
+        } catch (Exception e) {
+            LOGGER.log(Level.WARNING, "Listings error", e);
+            sendJson(ex, 500, errorMap("Unable to process listing.", "Unable to process listing."));
+        }
+    }
+
+    private void homeRequests(HttpExchange ex) throws IOException {
+        if ("OPTIONS".equalsIgnoreCase(ex.getRequestMethod())) { sendJson(ex, 204, Map.of("ok", true)); return; }
+        try {
+            String path = ex.getRequestURI().getPath();
+            String method = ex.getRequestMethod();
+            Session session = optionalSession(ex);
+            if ("GET".equals(method)) {
+                Map<String, String> query = queryParams(ex);
+                if (query.containsKey("id")) {
+                    HomeServiceRequest found = homeRequestRepo.findById(UUID.fromString(query.get("id")))
+                            .orElseThrow(() -> new HomeBookingService.NotFoundException("Booking not found."));
+                    sendJson(ex, 200, Map.of("ok", true, "request", bookingToMap(found)));
+                    return;
+                }
+                List<HomeServiceRequest> rows = session == null ? List.of()
+                        : homeBookingService.visibleBookings(session.username, session.role);
+                sendJson(ex, 200, Map.of("ok", true, "items", rows.stream()
+                        .map(this::bookingToMap).collect(Collectors.toList())));
+                return;
+            }
+            if ("POST".equals(method) && path.startsWith("/api/home/requests/")) {
+                if (session == null) {
+                    sendJson(ex, 401, Map.of("ok", false, "error", "Sign-in required."));
+                    return;
+                }
+                String tail = path.substring("/api/home/requests/".length());
+                int slash = tail.lastIndexOf('/');
+                String idText = slash >= 0 ? tail.substring(0, slash) : "";
+                String action = slash >= 0 ? tail.substring(slash + 1) : "";
+                if (!Set.of("accept", "complete", "cancel").contains(action)) {
+                    sendJson(ex, 400, errorMap("Unknown booking action.", "Unknown booking action."));
+                    return;
+                }
+                BookingStatus target = "accept".equals(action) ? BookingStatus.ACCEPTED
+                        : "complete".equals(action) ? BookingStatus.COMPLETED : BookingStatus.CANCELLED;
+                BookingStatus expected = "complete".equals(action) ? BookingStatus.ACCEPTED : BookingStatus.REQUESTED;
+                if ("cancel".equals(action)) {
+                    HomeServiceRequest current = homeRequestRepo.findById(UUID.fromString(idText))
+                            .orElseThrow(() -> new HomeBookingService.NotFoundException("Booking not found."));
+                    expected = current.status();
+                }
+                HomeServiceRequest updated = homeBookingService.transition(
+                        UUID.fromString(idText), expected, target, session.username, session.role);
+                sendJson(ex, 200, Map.of("ok", true, "request", bookingToMap(updated)));
+                return;
+            }
+            if ("POST".equals(method)) {
+                Map<String, Object> body = JsonUtil.parseFlatObject(readBody(ex));
+                UUID clientId = body.get("id") == null || str(body.get("id")).isBlank()
+                        ? UUID.randomUUID() : UUID.fromString(str(body.get("id")));
+                HomeServiceRequest created = homeBookingService.book(
+                        clientId, str(body.get("listingId")), str(body.get("issue")),
+                        session == null ? null : session.username,
+                        str(body.get("customerName")), str(body.getOrDefault("customerPhone", "")),
+                        str(body.get("address")), str(body.getOrDefault("preferredTime", "")),
+                        toInt(body.getOrDefault("estimatedPkrMin", 0), 0),
+                        toInt(body.getOrDefault("estimatedPkrMax", 0), 0));
+                sendJson(ex, 201, Map.of("ok", true, "request", bookingToMap(created)));
+                return;
+            }
+            sendJson(ex, 405, errorMap("Method not allowed", "Method not allowed"));
+        } catch (HomeBookingService.NotFoundException e) {
+            sendJson(ex, 404, errorMap(e.getMessage(), "Not found."));
+        } catch (HomeBookingService.ForbiddenException e) {
+            sendJson(ex, 403, errorMap(e.getMessage(), "Forbidden."));
+        } catch (HomeBookingService.ConflictException e) {
+            sendJson(ex, 409, errorMap(e.getMessage(), "Booking conflict."));
+        } catch (IllegalArgumentException e) {
+            sendJson(ex, 400, errorMap(e.getMessage(), "Invalid booking."));
+        } catch (Exception e) {
+            LOGGER.log(Level.WARNING, "Home requests error", e);
+            sendJson(ex, 500, errorMap("Unable to process booking.", "Unable to process booking."));
+        }
+    }
+
+    private Map<String, Object> bookingToMap(HomeServiceRequest r) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", r.id().toString());
+        m.put("listingId", r.listingId());
+        m.put("category", r.category().name());
+        m.put("issue", r.issue());
+        m.put("customerName", r.customerName());
+        m.put("customerPhone", r.customerPhone());
+        m.put("address", r.address());
+        m.put("preferredTime", r.preferredTime());
+        m.put("estimatedPkrMin", r.estimatedPkrMin());
+        m.put("estimatedPkrMax", r.estimatedPkrMax());
+        m.put("status", r.status().name());
+        m.put("providerUsername", r.providerUsername());
+        m.put("createdAt", r.createdAt().toString());
+        m.put("acceptedAt", r.acceptedAt() == null ? "" : r.acceptedAt().toString());
+        m.put("completedAt", r.completedAt() == null ? "" : r.completedAt().toString());
+        listingRepo.findById(r.listingId()).ifPresent(l -> {
+            m.put("listingTitle", l.title());
+            m.put("providerName", l.providerName());
+            m.put("providerPhone", l.phone());
+            m.put("area", l.area());
+        });
+        return m;
+    }
+
+    private Map<String, String> queryParams(HttpExchange ex) {
+        Map<String, String> out = new LinkedHashMap<>();
+        String raw = ex.getRequestURI().getRawQuery();
+        if (raw == null || raw.isBlank()) return out;
+        for (String pair : raw.split("&")) {
+            int eq = pair.indexOf('=');
+            String key = java.net.URLDecoder.decode(eq < 0 ? pair : pair.substring(0, eq), StandardCharsets.UTF_8);
+            String val = eq < 0 ? "" : java.net.URLDecoder.decode(pair.substring(eq + 1), StandardCharsets.UTF_8);
+            out.put(key, val);
+        }
+        return out;
     }
 
     private void requests(HttpExchange ex) throws IOException {
@@ -535,6 +832,7 @@ public class ApiServer {
                 out.put("username", u.username());
                 out.put("role", u.role().name());
                 out.put("permissions", permissionsFor(u.role()));
+                out.putAll(GreetingService.greet(u).toMap());
                 sendJson(ex, 200, out);
             } else {
                 try { auditService.record(username.isBlank() ? "unknown" : username, "LOGIN_FAILED", "Failed sign-in attempt"); } catch (Exception ignore) {}
@@ -544,6 +842,166 @@ public class ApiServer {
             LOGGER.log(Level.SEVERE, "Sign-in request failed", e);
             sendJson(ex, 500, Map.of("ok", false, "error", "Unable to sign in right now."));
         }
+    }
+
+    private void register(HttpExchange ex) throws IOException {
+        if ("OPTIONS".equalsIgnoreCase(ex.getRequestMethod())) { sendJson(ex, 204, Map.of("ok", true)); return; }
+        if (!"POST".equals(ex.getRequestMethod())) { sendJson(ex, 405, errorMap("Method not allowed", "Method not allowed")); return; }
+        try {
+            Map<String, Object> body = JsonUtil.parseFlatObject(readBody(ex));
+            String fullName = str(body.get("fullName"));
+            if (fullName.isBlank() && body.containsKey("displayName")) fullName = str(body.get("displayName"));
+            String username = str(body.get("username"));
+            String phone = str(body.get("phone"));
+            String password = str(body.get("password"));
+            String role = str(body.get("role"));
+
+            AuthService.RegisteredAccount reg = authService.registerSelf(fullName, username, phone, password, role);
+            User u = reg.user();
+            String token = UUID.randomUUID().toString() + UUID.randomUUID().toString().replace("-", "");
+            sessionRepo.create(token, u.username(), Instant.now(), SESSION_LIFETIME);
+            auditService.record(u.username(), "USER_REGISTERED",
+                    "Self-registered " + u.username() + " (" + u.role().name() + ")");
+            try { events.publish("User registered: " + u.username()); } catch (Exception ignore) {}
+
+            GreetingService.Greeting g = GreetingService.greet(u);
+            Map<String, Object> userMap = new LinkedHashMap<>();
+            userMap.put("username", u.username());
+            userMap.put("fullName", g.name());
+            userMap.put("displayName", g.name());
+            userMap.put("phone", reg.phone());
+            userMap.put("role", u.role().name());
+            userMap.put("status", u.status().name());
+            userMap.put("permissions", permissionsFor(u.role()));
+
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("ok", true);
+            out.put("token", token);
+            out.put("user", userMap);
+            out.put("username", u.username());
+            out.put("role", u.role().name());
+            out.put("permissions", permissionsFor(u.role()));
+            out.putAll(g.toMap());
+            sendJson(ex, 201, out);
+        } catch (DuplicateRequestException e) {
+            sendJson(ex, 409, errorMap(e.getMessage(), "That username is already registered."));
+        } catch (SecurityException e) {
+            sendJson(ex, 403, errorMap(e.getMessage(), "Role not permitted for self-registration."));
+        } catch (ValidationException | IllegalArgumentException e) {
+            sendJson(ex, 400, errorMap(e.getMessage(), "Invalid registration details."));
+        } catch (Exception e) {
+            LOGGER.log(Level.SEVERE, "Registration request failed", e);
+            sendJson(ex, 500, errorMap("Unable to create account right now.", "Unable to create account right now."));
+        }
+    }
+
+    private void tts(HttpExchange ex) throws IOException {
+        if ("OPTIONS".equalsIgnoreCase(ex.getRequestMethod())) { sendJson(ex, 204, Map.of("ok", true)); return; }
+        String elevenKey = envVar("ELEVENLABS_API_KEY");
+        String openAiKey = envVar("OPENAI_API_KEY");
+        String configuredProvider = !elevenKey.isEmpty() ? "elevenlabs" : !openAiKey.isEmpty() ? "openai" : "browser";
+        if ("GET".equals(ex.getRequestMethod())) {
+            Map<String, Object> status = new LinkedHashMap<>();
+            status.put("ok", true);
+            status.put("neuralConfigured", !"browser".equals(configuredProvider));
+            status.put("provider", configuredProvider);
+            sendJson(ex, 200, status);
+            return;
+        }
+        if (!"POST".equals(ex.getRequestMethod())) {
+            sendJson(ex, 405, errorMap("Method not allowed", "Method not allowed"));
+            return;
+        }
+        try {
+            Map<String, Object> body = JsonUtil.parseFlatObject(readBody(ex));
+            String text = str(body.get("text")).trim();
+            if (text.isEmpty() || text.length() > 1500) {
+                sendJson(ex, 400, errorMap("Provide 1–1500 characters for TTS.", "Invalid TTS text."));
+                return;
+            }
+            byte[] audioBytes = null;
+            String usedProvider = "browser";
+            if (!elevenKey.isEmpty()) {
+                audioBytes = callElevenLabsTts(elevenKey, text);
+                if (audioBytes != null && audioBytes.length > 0) usedProvider = "elevenlabs";
+            }
+            if ((audioBytes == null || audioBytes.length == 0) && !openAiKey.isEmpty()) {
+                audioBytes = callOpenAiTts(openAiKey, text);
+                if (audioBytes != null && audioBytes.length > 0) usedProvider = "openai";
+            }
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("ok", true);
+            if (audioBytes != null && audioBytes.length > 0) {
+                out.put("mode", "neural");
+                out.put("provider", usedProvider);
+                out.put("mimeType", "audio/mpeg");
+                out.put("audioBase64", Base64.getEncoder().encodeToString(audioBytes));
+            } else {
+                out.put("mode", "browser-tts");
+                out.put("provider", "browser");
+                out.put("mimeType", "");
+                out.put("audioBase64", null);
+            }
+            sendJson(ex, 200, out);
+        } catch (Exception e) {
+            Map<String, Object> fallback = new LinkedHashMap<>();
+            fallback.put("ok", true);
+            fallback.put("mode", "browser-tts");
+            fallback.put("provider", "browser");
+            fallback.put("audioBase64", null);
+            sendJson(ex, 200, fallback);
+        }
+    }
+
+    private static byte[] callElevenLabsTts(String apiKey, String text) {
+        try {
+            String voiceId = envVar("ELEVENLABS_VOICE_ID");
+            if (voiceId.isEmpty()) voiceId = "21m00Tcm4TlvDq8ikWAM";
+            var http = java.net.http.HttpClient.newBuilder().connectTimeout(java.time.Duration.ofSeconds(3)).build();
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("text", text);
+            payload.put("model_id", "eleven_multilingual_v2");
+            var req = java.net.http.HttpRequest.newBuilder(
+                            java.net.URI.create("https://api.elevenlabs.io/v1/text-to-speech/" + voiceId))
+                    .timeout(java.time.Duration.ofSeconds(6))
+                    .header("Content-Type", "application/json")
+                    .header("xi-api-key", apiKey)
+                    .POST(java.net.http.HttpRequest.BodyPublishers.ofString(JsonUtil.obj(payload)))
+                    .build();
+            var res = http.send(req, java.net.http.HttpResponse.BodyHandlers.ofByteArray());
+            return (res.statusCode() >= 200 && res.statusCode() < 300) ? res.body() : null;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static byte[] callOpenAiTts(String apiKey, String text) {
+        try {
+            String model = envVar("OPENAI_TTS_MODEL");
+            if (model.isEmpty()) model = "gpt-4o-mini-tts";
+            String voice = envVar("OPENAI_TTS_VOICE");
+            if (voice.isEmpty()) voice = "alloy";
+            var http = java.net.http.HttpClient.newBuilder().connectTimeout(java.time.Duration.ofSeconds(3)).build();
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("model", model);
+            payload.put("voice", voice);
+            payload.put("input", text);
+            var req = java.net.http.HttpRequest.newBuilder(java.net.URI.create("https://api.openai.com/v1/audio/speech"))
+                    .timeout(java.time.Duration.ofSeconds(6))
+                    .header("Content-Type", "application/json")
+                    .header("Authorization", "Bearer " + apiKey)
+                    .POST(java.net.http.HttpRequest.BodyPublishers.ofString(JsonUtil.obj(payload)))
+                    .build();
+            var res = http.send(req, java.net.http.HttpResponse.BodyHandlers.ofByteArray());
+            return (res.statusCode() >= 200 && res.statusCode() < 300) ? res.body() : null;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static String envVar(String name) {
+        String val = System.getenv(name);
+        return val == null ? "" : val.trim();
     }
 
     private void requestOtp(HttpExchange ex) throws IOException {
@@ -557,12 +1015,14 @@ public class ApiServer {
             OtpPurpose purpose = OtpPurpose.valueOf(
                     str(body.getOrDefault("purpose", "REGISTRATION")).toUpperCase());
             OtpService.IssuedCode issued = otpService.issue(str(body.get("phone")), purpose);
-            sendJson(ex, 201, Map.of(
-                    "ok", true,
-                    "challengeId", issued.challengeId(),
-                    "expiresAt", issued.expiresAt().toString(),
-                    "demoCode", issued.demoCode()
-            ));
+            Map<String, Object> response = new LinkedHashMap<>();
+            response.put("ok", true);
+            response.put("challengeId", issued.challengeId());
+            response.put("expiresAt", issued.expiresAt().toString());
+            // Only echo the code when the offline SMS recorder is active (local/offline mode).
+            // With a live SMS gateway the one-time code must never be exposed over the API.
+            if (smsOffline) response.put("demoCode", issued.demoCode());
+            sendJson(ex, 201, response);
         } catch (IllegalArgumentException | IllegalStateException e) {
             sendJson(ex, 400, errorMap(e.getMessage(), "Invalid OTP request."));
         } catch (Exception e) {
@@ -718,7 +1178,27 @@ public class ApiServer {
         out.put("role", s.role.name());
         out.put("permissions", permissionsFor(s.role));
         out.put("signedInAt", s.createdAt.toString());
+        userRepo.findByUsername(s.username).ifPresent(u -> out.putAll(GreetingService.greet(u).toMap()));
         sendJson(ex, 200, out);
+    }
+
+    private void profileName(HttpExchange ex) throws IOException {
+        if ("OPTIONS".equalsIgnoreCase(ex.getRequestMethod())) { sendJson(ex, 204, Map.of("ok", true)); return; }
+        Session session = requirePermission(ex, Permission.PROFILE_UPDATE);
+        if (session == null) return;
+        if (!"POST".equals(ex.getRequestMethod())) { sendJson(ex, 405, Map.of("error", "Method not allowed")); return; }
+        try {
+            Map<String, Object> body = JsonUtil.parseFlatObject(readBody(ex));
+            String name = authService.updateDisplayName(session.username, str(body.get("displayName")));
+            User u = userRepo.findByUsername(session.username).orElseThrow();
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("ok", true);
+            out.putAll(GreetingService.greet(u).toMap());
+            auditService.record(session.username, "PROFILE_NAME_UPDATED", "Display name set to " + name);
+            sendJson(ex, 200, out);
+        } catch (IllegalArgumentException e) {
+            sendJson(ex, 400, errorMap(e.getMessage(), "Invalid display name."));
+        }
     }
 
     private void logout(HttpExchange ex) throws IOException {
@@ -769,24 +1249,71 @@ public class ApiServer {
             try (OutputStream os = ex.getResponseBody()) { os.write(notFound); }
             return;
         }
-        String resourcePath = "/web" + normalized;
-        try (InputStream is = ApiServer.class.getResourceAsStream(resourcePath)) {
-            if (is == null) {
-                byte[] notFound = "Not found".getBytes(StandardCharsets.UTF_8);
-                ex.sendResponseHeaders(404, notFound.length);
-                try (OutputStream os = ex.getResponseBody()) { os.write(notFound); }
-                return;
+        byte[] bytes = staticCache.computeIfAbsent(normalized, key -> {
+            try (InputStream is = ApiServer.class.getResourceAsStream("/web" + key)) {
+                return is == null ? null : is.readAllBytes();
+            } catch (IOException e) {
+                throw new java.io.UncheckedIOException(e);
             }
-            byte[] bytes = is.readAllBytes();
-            ex.getResponseHeaders().set("Content-Type", contentType(normalized));
-            if ("HEAD".equals(method)) {
-                ex.sendResponseHeaders(200, -1);
-                ex.close();
-                return;
-            }
-            ex.sendResponseHeaders(200, bytes.length);
-            try (OutputStream os = ex.getResponseBody()) { os.write(bytes); }
+        });
+        if (bytes == null) {
+            byte[] notFound = "Not found".getBytes(StandardCharsets.UTF_8);
+            ex.sendResponseHeaders(404, notFound.length);
+            try (OutputStream os = ex.getResponseBody()) { os.write(notFound); }
+            return;
         }
+        boolean gzip = acceptsGzip(ex) && isCompressible(normalized);
+        String etag = "\"" + Integer.toHexString(bytes.length) + "-"
+                + Integer.toHexString(java.util.Arrays.hashCode(bytes)) + (gzip ? "-gz" : "") + "\"";
+        ex.getResponseHeaders().set("Content-Type", contentType(normalized));
+        ex.getResponseHeaders().set("ETag", etag);
+        ex.getResponseHeaders().set("Cache-Control", cacheControl(normalized));
+        ex.getResponseHeaders().set("Vary", "Accept-Encoding");
+        if (etag.equals(ex.getRequestHeaders().getFirst("If-None-Match"))) {
+            ex.sendResponseHeaders(304, -1);
+            ex.close();
+            return;
+        }
+        if ("HEAD".equals(method)) {
+            ex.sendResponseHeaders(200, -1);
+            ex.close();
+            return;
+        }
+        byte[] body = bytes;
+        if (gzip) {
+            body = gzipCache.computeIfAbsent(normalized, key -> gzip(bytes));
+            ex.getResponseHeaders().set("Content-Encoding", "gzip");
+        }
+        ex.sendResponseHeaders(200, body.length);
+        try (OutputStream os = ex.getResponseBody()) { os.write(body); }
+    }
+
+    private boolean acceptsGzip(HttpExchange ex) {
+        String accept = ex.getRequestHeaders().getFirst("Accept-Encoding");
+        return accept != null && accept.toLowerCase().contains("gzip");
+    }
+
+    /** Text-based assets compress well and are worth sending gzipped; binary formats are not. */
+    private boolean isCompressible(String path) {
+        return path.endsWith(".html") || path.endsWith(".css") || path.endsWith(".js")
+                || path.endsWith(".json") || path.endsWith(".svg");
+    }
+
+    private static byte[] gzip(byte[] data) {
+        try {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(Math.max(64, data.length / 2));
+            try (java.util.zip.GZIPOutputStream gz = new java.util.zip.GZIPOutputStream(out)) {
+                gz.write(data);
+            }
+            return out.toByteArray();
+        } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+
+    /** HTML must revalidate so app updates appear; fingerprinted-free assets get a long cache. */
+    private String cacheControl(String path) {
+        return path.endsWith(".html") ? "no-cache" : "public, max-age=604800";
     }
 
     private String contentType(String path) {
@@ -826,7 +1353,9 @@ public class ApiServer {
 
     private String readBody(HttpExchange ex) throws IOException {
         try (InputStream is = ex.getRequestBody()) {
-            return new String(is.readAllBytes(), StandardCharsets.UTF_8);
+            byte[] bytes = is.readNBytes(MAX_BODY_BYTES + 1);
+            if (bytes.length > MAX_BODY_BYTES) throw new IllegalArgumentException("Request body is too large.");
+            return new String(bytes, StandardCharsets.UTF_8);
         }
     }
 

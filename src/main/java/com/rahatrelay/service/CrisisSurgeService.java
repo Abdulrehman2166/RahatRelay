@@ -115,6 +115,9 @@ public class CrisisSurgeService implements AutoCloseable {
     }
 
     private void checkSla() {
+        // Skip the full-table scan while nothing is running: only samples injected by a
+        // surge are ever considered, so scanning an idle desk wastes a query every second.
+        if (!active) return;
         try {
             Instant now = clock.now();
             for (RescueRequest request : requests.listAll()) {
@@ -156,6 +159,11 @@ public class CrisisSurgeService implements AutoCloseable {
     @Override
     public void close() {
         executor.shutdownNow();
+        try {
+            executor.awaitTermination(2, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     public record SurgeStatus(boolean active, String runId, int planned, int submitted, int failed,

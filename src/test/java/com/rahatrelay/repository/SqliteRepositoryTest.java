@@ -49,9 +49,11 @@ class SqliteRepositoryTest {
         SqliteDonationRepository repo = new SqliteDonationRepository(db);
         repo.save(new Donation("DON-1","Donor","Food",20,20, Instant.parse("2026-01-01T00:00:00Z"), Instant.parse("2026-01-02T00:00:00Z")));
 
-        assertTrue(repo.claimIfAvailable("DON-1", 15));
-        assertFalse(repo.claimIfAvailable("DON-1", 10)); // only 5 left
-        assertTrue(repo.claimIfAvailable("DON-1", 5));
+        Instant now = Instant.parse("2026-01-01T12:00:00Z");
+        assertTrue(repo.claimIfAvailable("DON-1", 15, now));
+        assertFalse(repo.claimIfAvailable("DON-1", 10, now)); // only 5 left
+        assertTrue(repo.claimIfAvailable("DON-1", 5, now));
+        assertFalse(repo.claimIfAvailable("DON-1", 1, Instant.parse("2026-01-03T00:00:00Z"))); // expired
         assertEquals(0, repo.findById("DON-1").orElseThrow().remainingBoxes());
     }
 }

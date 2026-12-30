@@ -91,11 +91,11 @@ public class ExpiryService {
 
     public int expireDonations() {
         int count = 0;
-        List<Donation> all = donations.findAll();
-        for (Donation d : all) {
-            if (d.remainingBoxes() > 0 && d.isExpired(clock.now())) {
-                // mark as expired by setting remaining to 0 (simple rule for demo)
-                donations.save(new Donation(d.id(), d.donorName(), d.category(), d.totalBoxes(), 0, d.preparedAt(), d.expiresAt()));
+        Instant now = clock.now();
+        for (Donation d : donations.findAll()) {
+            if (d.remainingBoxes() > 0 && d.isExpired(now)
+                    && donations.expireIfUnclaimed(d.id(), now)) {
+                // Conditional CAS prevents overwriting a concurrent claim with stale remaining_boxes.
                 audit.record("system", "DONATION_EXPIRED", d.id());
                 events.publish("donation.expired:" + d.id());
                 count++;
@@ -106,11 +106,14 @@ public class ExpiryService {
 
     public int expireOldPendingRequests(long maxAgeMinutes) {
         int count = 0;
+        Instant now = clock.now();
         for (RescueRequest r : requests.findAll()) {
             if (r.status() == RequestStatus.PENDING) {
-                long age = java.time.Duration.between(r.createdAt(), clock.now()).toMinutes();
-                if (age > maxAgeMinutes) {
-                    requests.save(r.withStatus(RequestStatus.EXPIRED, r.assignedResourceId()));
+                long age = java.time.Duration.between(r.createdAt(), now).toMinutes();
+                if (age > maxAgeMinutes
+                        && requests.casStatus(r.id().toString(), RequestStatus.PENDING,
+                                RequestStatus.EXPIRED, r.assignedResourceId())) {
+                    // Conditional CAS prevents orphaning a resource reserved between findAll() and here.
                     audit.record("system", "REQUEST_EXPIRED", r.id().toString());
                     events.publish("request.expired:" + r.id());
                     count++;

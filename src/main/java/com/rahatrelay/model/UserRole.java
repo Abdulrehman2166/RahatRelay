@@ -9,5 +9,6 @@ public enum UserRole {
     ADMIN,
     AGENCY_ADMIN,
     SUPER_ADMIN,
-    AUDITOR
+    AUDITOR,
+    PROVIDER
 }

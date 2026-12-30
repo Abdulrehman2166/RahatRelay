@@ -18,6 +18,7 @@ import {
   RolePermissions,
   sha256Hex
 } from "./security.js";
+import { greetingFor, handleDualModeApi } from "./dualmode.js";
 
 const SESSION_LIFETIME_MS = 8 * 3600 * 1000;
 const FAILED_LOGIN_LIMIT = 5;
@@ -178,6 +179,24 @@ export async function handleApiRequest({ db, method, path: rawPath, search = "",
   if (upperMethod === "OPTIONS") {
     return { status: 204, body: null };
   }
+
+  // Year-round dual-mode: greeting name, home advisor, provider listings, bookings, AI companion
+  let cachedSession;
+  let sessionLoaded = false;
+  const loadSession = async () => {
+    if (!sessionLoaded) {
+      cachedSession = await optionalSession(db, headers);
+      sessionLoaded = true;
+    }
+    return cachedSession;
+  };
+  const dualMode = await handleDualModeApi({
+    db, method: upperMethod, path, query, body,
+    auth: await loadSession(),
+    optionalSession: loadSession,
+    requirePermission: (permission) => requirePermission(db, headers, permission)
+  });
+  if (dualMode) return dualMode;
 
   // Flood-aware Dijkstra shortest route
   if (path === "/api/routes/shortest") {
@@ -780,6 +799,156 @@ export async function handleApiRequest({ db, method, path: rawPath, search = "",
     return { status: 200, body: { items: rows } };
   }
 
+  // /api/register (public self-registration strictly limited to RESIDENT or VOLUNTEER)
+  if (path === "/api/register") {
+    if (upperMethod !== "POST") return { status: 405, body: { ok: false, error: "Method not allowed" } };
+    try {
+      const fullNameRaw = body.fullName !== undefined && String(body.fullName).trim() ? body.fullName : body.displayName;
+      const fullName = String(fullNameRaw ?? "").trim().replace(/\s+/g, " ");
+      if (fullName.length < 2 || fullName.length > 60 || /[\u0000-\u001f\u007f<>\"]/.test(fullName)) {
+        return { status: 400, body: { ok: false, error: "Full name must be 2–60 valid characters." } };
+      }
+      const username = String(body.username ?? "").trim();
+      if (!/^[A-Za-z0-9._-]{3,32}$/.test(username)) {
+        return {
+          status: 400,
+          body: { ok: false, error: "Username must be 3-32 letters, digits, dots, underscores or hyphens." }
+        };
+      }
+      const rawPhone = String(body.phone ?? "").trim();
+      const phone = rawPhone ? rawPhone.replace(/[\s()-]/g, "") : "";
+      if (phone && !/^\+?[0-9]{7,15}$/.test(phone)) {
+        return { status: 400, body: { ok: false, error: "Enter a valid phone number (7-15 digits, optional +)." } };
+      }
+      const password = String(body.password ?? "");
+      if (!password.trim() || password.length < 8 || password.length > 128) {
+        return { status: 400, body: { ok: false, error: "Password must be at least 8 characters." } };
+      }
+
+      const rawRole = String(body.role ?? "").trim().toUpperCase();
+      const role = rawRole || "RESIDENT";
+      const knownRoles = new Set([
+        "RESIDENT", "VOLUNTEER", "DONOR", "SHELTER_MANAGER", "PROVIDER",
+        "COORDINATOR", "AGENCY_ADMIN", "SUPER_ADMIN", "AUDITOR", "ADMIN"
+      ]);
+      if (!knownRoles.has(role)) {
+        return { status: 400, body: { ok: false, error: "Unsupported role. Choose RESIDENT or VOLUNTEER." } };
+      }
+      if (role !== "RESIDENT" && role !== "VOLUNTEER") {
+        return { status: 403, body: { ok: false, error: "Self-registration is restricted to RESIDENT or VOLUNTEER roles." } };
+      }
+
+      const salt = PasswordHasher.newSaltBase64();
+      const hash = PasswordHasher.hashBase64(password, salt);
+      const token = crypto.randomUUID() + crypto.randomUUID().replace(/-/g, "");
+      const now = new Date();
+      const nowIso = now.toISOString();
+      const expiresIso = new Date(now.getTime() + SESSION_LIFETIME_MS).toISOString();
+
+      await db.transaction(async (tx) => {
+        const dup = await tx.queryOne("SELECT username FROM users WHERE LOWER(username)=LOWER(?)", [username]);
+        if (dup) {
+          const err = new Error("That username is already registered.");
+          err.httpStatus = 409;
+          throw err;
+        }
+        await tx.execute(
+          "INSERT INTO users(username,role,salt_base64,hash_base64,status,organization_id,district_id,failed_login_attempts,phone,display_name,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+          [username, role, salt, hash, "ACTIVE", "demo-org", "demo-district", 0, phone, fullName, nowIso]
+        );
+        await tx.execute(
+          "INSERT INTO sessions(token_hash,username,created_at,expires_at,last_seen_at) VALUES(?,?,?,?,?)",
+          [sha256Hex(token), username, nowIso, expiresIso, nowIso]
+        );
+        await appendAudit(tx, username, "USER_REGISTERED", `Self-registered ${username} (${role})`);
+      });
+
+      const permissions = RolePermissions.codesFor(role);
+      const greet = greetingFor({ username, role, display_name: fullName });
+      return {
+        status: 201,
+        body: {
+          ok: true,
+          token,
+          user: {
+            username,
+            fullName: greet.displayName,
+            displayName: greet.displayName,
+            phone,
+            role,
+            status: "ACTIVE",
+            permissions
+          },
+          username,
+          role,
+          permissions,
+          ...greet
+        }
+      };
+    } catch (err) {
+      if (err?.httpStatus === 409 || err?.code === "23505" || /unique constraint/i.test(String(err?.message || ""))) {
+        return { status: 409, body: { ok: false, error: "That username is already registered." } };
+      }
+      return { status: 400, body: { ok: false, error: err.message || "Invalid registration details." } };
+    }
+  }
+
+  // /api/tts (optional neural TTS hook with zero-crash browser fallback)
+  if (path === "/api/tts") {
+    const elevenKey = String(process.env.ELEVENLABS_API_KEY || "").trim();
+    const openAiKey = String(process.env.OPENAI_API_KEY || "").trim();
+    const configuredProvider = elevenKey ? "elevenlabs" : openAiKey ? "openai" : "browser";
+    if (upperMethod === "GET") {
+      return {
+        status: 200,
+        body: { ok: true, neuralConfigured: configuredProvider !== "browser", provider: configuredProvider }
+      };
+    }
+    if (upperMethod !== "POST") return { status: 405, body: { ok: false, error: "Method not allowed" } };
+    const text = String(body.text ?? "").trim();
+    if (!text || text.length > 1500) {
+      return { status: 400, body: { ok: false, error: "Provide 1–1500 characters for TTS." } };
+    }
+    try {
+      if (elevenKey) {
+        const voiceId = String(process.env.ELEVENLABS_VOICE_ID || "21m00Tcm4TlvDq8ikWAM").trim();
+        const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "xi-api-key": elevenKey },
+          signal: AbortSignal.timeout(6000),
+          body: JSON.stringify({ text, model_id: "eleven_multilingual_v2" })
+        });
+        if (res.ok) {
+          const buf = Buffer.from(await res.arrayBuffer());
+          return {
+            status: 200,
+            body: { ok: true, mode: "neural", provider: "elevenlabs", mimeType: "audio/mpeg", audioBase64: buf.toString("base64") }
+          };
+        }
+      }
+      if (openAiKey) {
+        const model = String(process.env.OPENAI_TTS_MODEL || "gpt-4o-mini-tts").trim();
+        const voice = String(process.env.OPENAI_TTS_VOICE || "alloy").trim();
+        const res = await fetch("https://api.openai.com/v1/audio/speech", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${openAiKey}` },
+          signal: AbortSignal.timeout(6000),
+          body: JSON.stringify({ model, voice, input: text })
+        });
+        if (res.ok) {
+          const buf = Buffer.from(await res.arrayBuffer());
+          return {
+            status: 200,
+            body: { ok: true, mode: "neural", provider: "openai", mimeType: "audio/mpeg", audioBase64: buf.toString("base64") }
+          };
+        }
+      }
+    } catch {
+      // Seamless browser fallback
+    }
+    return { status: 200, body: { ok: true, mode: "browser-tts", provider: "browser", mimeType: "", audioBase64: null } };
+  }
+
   // /api/login
   if (path === "/api/login") {
     if (upperMethod !== "POST") return { status: 405, body: { ok: false, error: "Method not allowed" } };
@@ -842,7 +1011,8 @@ export async function handleApiRequest({ db, method, path: rawPath, search = "",
         token,
         username: user.username,
         role: user.role,
-        permissions: RolePermissions.codesFor(user.role)
+        permissions: RolePermissions.codesFor(user.role),
+        ...greetingFor(user)
       }
     };
   }
@@ -852,6 +1022,7 @@ export async function handleApiRequest({ db, method, path: rawPath, search = "",
     if (upperMethod !== "GET") return { status: 405, body: { ok: false, error: "Method not allowed" } };
     const session = await optionalSession(db, headers);
     if (!session) return { status: 401, body: { ok: false, error: "Not signed in" } };
+    const user = await db.queryOne("SELECT * FROM users WHERE username=?", [session.username]);
     return {
       status: 200,
       body: {
@@ -859,7 +1030,8 @@ export async function handleApiRequest({ db, method, path: rawPath, search = "",
         username: session.username,
         role: session.role,
         permissions: RolePermissions.codesFor(session.role),
-        signedInAt: session.createdAt
+        signedInAt: session.createdAt,
+        ...(user ? greetingFor(user) : {})
       }
     };
   }

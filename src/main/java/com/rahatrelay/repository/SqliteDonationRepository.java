@@ -57,18 +57,40 @@ public class SqliteDonationRepository {
     }
 
     /**
-     * Atomic conditional claim: deduct boxes only when enough remain.
+     * Atomic conditional claim: deduct boxes only when enough remain and the batch is not expired.
      * Returns true if exactly one row was updated.
      */
     public boolean claimIfAvailable(String donationId, int boxes) {
-        String sql = "UPDATE donations SET remaining_boxes = remaining_boxes - ? WHERE id=? AND remaining_boxes >= ?";
+        return claimIfAvailable(donationId, boxes, Instant.now());
+    }
+
+    public boolean claimIfAvailable(String donationId, int boxes, Instant now) {
+        String sql = "UPDATE donations SET remaining_boxes = remaining_boxes - ? " +
+                "WHERE id=? AND remaining_boxes >= ? AND expires_at > ?";
         try (Connection c = db.connect(); PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setInt(1, boxes);
             ps.setString(2, donationId);
             ps.setInt(3, boxes);
+            ps.setString(4, now.toString());
             return ps.executeUpdate() == 1;
         } catch (SQLException e) {
             throw new StorageException("Could not claim donation", e);
+        }
+    }
+
+    /**
+     * Marks an expired batch as expired (remaining_boxes = 0) only if it is still unclaimed.
+     * Returns true if exactly one row was updated, so concurrent claims are never overwritten.
+     */
+    public boolean expireIfUnclaimed(String donationId, Instant now) {
+        String sql = "UPDATE donations SET remaining_boxes = 0 " +
+                "WHERE id=? AND expires_at <= ? AND remaining_boxes > 0";
+        try (Connection c = db.connect(); PreparedStatement ps = c.prepareStatement(sql)) {
+            ps.setString(1, donationId);
+            ps.setString(2, now.toString());
+            return ps.executeUpdate() == 1;
+        } catch (SQLException e) {
+            throw new StorageException("Could not expire donation", e);
         }
     }
 

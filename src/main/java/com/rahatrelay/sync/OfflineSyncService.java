@@ -38,18 +38,20 @@ public class OfflineSyncService {
         LinkedQueue<RescueRequest> remaining = new LinkedQueue<>();
         while (!outbox.isEmpty()) {
             RescueRequest r = outbox.dequeue();
+            boolean inserted;
             try {
-                if (repo.exists(r.id().toString())) {
-                    // idempotent: already stored
-                    audit.record("system", "SYNC_DUPLICATE_IGNORED", r.id().toString());
-                } else {
-                    repo.save(r);
-                    audit.record("system", "SYNCED_REQUEST", r.id().toString());
-                }
-                synced++;
+                inserted = repo.insertIfAbsent(r);
             } catch (Exception e) {
-                // keep for retry
+                // keep for retry only when the insert itself failed
                 remaining.enqueue(r);
+                continue;
+            }
+            if (inserted) {
+                audit.record("system", "SYNCED_REQUEST", r.id().toString());
+                synced++;
+            } else {
+                // idempotent: already stored (duplicate UUID)
+                audit.record("system", "SYNC_DUPLICATE_IGNORED", r.id().toString());
             }
         }
         // put back remaining

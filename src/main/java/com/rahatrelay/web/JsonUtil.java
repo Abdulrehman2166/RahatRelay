@@ -62,14 +62,16 @@ public final class JsonUtil {
         return quote(String.valueOf(v));
     }
 
-    /** Very small flat JSON object parser: {"a":"b","n":1,"t":true}. */
-    public static Map<String, Object> parseFlatObject(String json) {
+    /** Parses a JSON object string (including nested objects and arrays). */
+    public static Map<String, Object> parseObject(String json) {
         Map<String, Object> out = new LinkedHashMap<>();
         if (json == null) return out;
         String s = json.trim();
-        if (s.startsWith("{")) s = s.substring(1);
-        if (s.endsWith("}")) s = s.substring(0, s.length() - 1);
-        s = s.trim();
+        if (s.startsWith("{") && s.endsWith("}")) {
+            s = s.substring(1, s.length() - 1).trim();
+        } else {
+            return out;
+        }
         if (s.isEmpty()) return out;
 
         List<String> parts = splitTopLevel(s);
@@ -79,6 +81,29 @@ public final class JsonUtil {
             String key = unquote(part.substring(0, colon).trim());
             String raw = part.substring(colon + 1).trim();
             out.put(key, parseValue(raw));
+        }
+        return out;
+    }
+
+    /** Backwards-compatible entry point used across API handlers. */
+    public static Map<String, Object> parseFlatObject(String json) {
+        return parseObject(json);
+    }
+
+    /** Parses a JSON array string into a mutable list. */
+    public static List<Object> parseArray(String json) {
+        List<Object> out = new ArrayList<>();
+        if (json == null) return out;
+        String s = json.trim();
+        if (s.startsWith("[") && s.endsWith("]")) {
+            s = s.substring(1, s.length() - 1).trim();
+        } else {
+            return out;
+        }
+        if (s.isEmpty()) return out;
+        for (String item : splitTopLevel(s)) {
+            String trimmed = item.trim();
+            if (!trimmed.isEmpty()) out.add(parseValue(trimmed));
         }
         return out;
     }
@@ -126,17 +151,20 @@ public final class JsonUtil {
         return -1;
     }
 
-    private static Object parseValue(String raw) {
+    public static Object parseValue(String raw) {
         if (raw == null) return null;
-        if (raw.equals("null")) return null;
-        if (raw.equals("true")) return Boolean.TRUE;
-        if (raw.equals("false")) return Boolean.FALSE;
-        if (raw.startsWith("\"") && raw.endsWith("\"")) return unquote(raw);
+        String s = raw.trim();
+        if (s.equals("null")) return null;
+        if (s.equals("true")) return Boolean.TRUE;
+        if (s.equals("false")) return Boolean.FALSE;
+        if (s.startsWith("\"") && s.endsWith("\"")) return unquote(s);
+        if (s.startsWith("{") && s.endsWith("}")) return parseObject(s);
+        if (s.startsWith("[") && s.endsWith("]")) return parseArray(s);
         try {
-            if (raw.contains(".")) return Double.parseDouble(raw);
-            return Long.parseLong(raw);
+            if (s.contains(".") || s.contains("e") || s.contains("E")) return Double.parseDouble(s);
+            return Long.parseLong(s);
         } catch (NumberFormatException e) {
-            return raw;
+            return s;
         }
     }
 

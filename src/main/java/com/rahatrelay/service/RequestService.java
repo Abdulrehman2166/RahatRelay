@@ -7,6 +7,7 @@ import com.rahatrelay.model.*;
 import com.rahatrelay.repository.SqliteRequestRepository;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -46,23 +47,50 @@ public class RequestService {
                                 UUID clientRequestId, String source) {
         validate(location, area, householdSize);
         UUID id = clientRequestId != null ? clientRequestId : UUID.randomUUID();
-        if (repo.exists(id.toString())) {
-            throw new DuplicateRequestException("Duplicate request id: " + id);
-        }
         RequestStatus status = network.isOnline() ? RequestStatus.PENDING : RequestStatus.QUEUED_OFFLINE;
         RescueRequest draft = new RescueRequest(id, location.trim(), area.trim(), householdSize, need,
                 medical, children, elderly, notes == null ? "" : notes.trim(), status, clock.now(), null,
                 0, List.of(), source);
         TriageResult score = triage.score(draft, clock.now());
         RescueRequest r = draft.withTriage(score.score(), score.breakdown());
-        repo.save(r);
+        if (!repo.insertIfAbsent(r)) {
+            throw new DuplicateRequestException("Duplicate request id: " + id);
+        }
         audit.record("resident", "REQUEST_SUBMITTED", "Request " + id + " status=" + status + " source=" + source);
         events.publish("request.saved:" + id);
         return r;
     }
 
+    /**
+     * Queue read path. Recomputes the live triage score for every pending ticket and persists
+     * only the rows whose score actually changed. Changed rows are written in a single
+     * connection/transaction ({@link SqliteRequestRepository#updateTriageBatch}) instead of one
+     * connection per row, so opening the queue stays O(1) connections as the backlog grows.
+     */
     public List<RescueRequest> listAll() {
-        return repo.findAll().stream().map(this::refreshTriage).toList();
+        List<RescueRequest> all = repo.findAll();
+        List<RescueRequest> refreshed = new ArrayList<>(all.size());
+        List<SqliteRequestRepository.TriageUpdate> changed = new ArrayList<>();
+        Instant now = clock.now();
+        for (RescueRequest request : all) {
+            if (request.status() != RequestStatus.PENDING && request.status() != RequestStatus.QUEUED_OFFLINE) {
+                refreshed.add(request);
+                continue;
+            }
+            TriageResult result = triage.score(request, now);
+            if (request.storedPriorityScore() != result.score()
+                    || !request.scoreBreakdown().equals(result.breakdown())) {
+                changed.add(new SqliteRequestRepository.TriageUpdate(
+                        request.id().toString(), result.score(), result.breakdown()));
+                refreshed.add(request.withTriage(result.score(), result.breakdown()));
+            } else {
+                refreshed.add(request);
+            }
+        }
+        if (!changed.isEmpty()) {
+            repo.updateTriageBatch(changed);
+        }
+        return refreshed;
     }
 
     public Optional<RescueRequest> findById(String id) {
@@ -71,8 +99,8 @@ public class RequestService {
 
     public void markSynced(String id) {
         RescueRequest r = repo.findById(id).orElseThrow(() -> new ValidationException("Request not found"));
-        if (r.status() == RequestStatus.QUEUED_OFFLINE) {
-            repo.save(r.withStatus(RequestStatus.PENDING, null));
+        if (r.status() == RequestStatus.QUEUED_OFFLINE
+                && repo.casStatus(id, RequestStatus.QUEUED_OFFLINE, RequestStatus.PENDING, null)) {
             audit.record("system", "REQUEST_SYNCED", "Request " + id + " synced");
             events.publish("request.synced:" + id);
         }

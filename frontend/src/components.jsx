@@ -1,6 +1,6 @@
 import { Accordion } from "@animate-ui/react/primitives/base-ui/accordion";
-import { motion } from "framer-motion";
-import { useState } from "react";
+import { motion, useReducedMotion, useSpring, useTransform } from "framer-motion";
+import { useEffect, useState } from "react";
 import {
   formatGpsLocation,
   inferSectorFromPlace,
@@ -13,19 +13,36 @@ import {
 } from "./domain.js";
 
 export function Button({ tone = "solid", className = "", reduceMotion = false, ...props }) {
+  const systemReduced = useReducedMotion();
+  const still = reduceMotion || systemReduced;
   return (
     <motion.button
       className={`button button-${tone} ${className}`.trim()}
-      whileHover={reduceMotion ? undefined : { y: -2, scale: 1.015 }}
-      whileTap={reduceMotion ? undefined : { y: 1, scale: 0.975 }}
+      whileHover={still ? undefined : { y: -2, scale: 1.015 }}
+      whileTap={still ? undefined : { scale: 0.97 }}
       transition={{ type: "spring", stiffness: 420, damping: 27 }}
       {...props}
     />
   );
 }
 
-export function Card({ className = "", children, ...props }) {
-  return <section className={`glass-card ${className}`.trim()} {...props}>{children}</section>;
+export function Card({ className = "", children, reduceMotion = false, ...props }) {
+  // Overlay shells keep their own AnimatePresence choreography; glass panels get a tide-swell reveal.
+  const systemReduced = useReducedMotion();
+  const still = reduceMotion || systemReduced || /rr-drawer|rr-auth-shell/.test(className);
+  return (
+    <motion.section
+      className={`glass-card ${className}`.trim()}
+      initial={still ? false : { opacity: 0, y: 20, scale: 0.99 }}
+      whileInView={still ? undefined : { opacity: 1, y: 0, scale: 1 }}
+      viewport={{ once: true, amount: 0.12 }}
+      whileHover={still ? undefined : { y: -3, transition: { type: "spring", stiffness: 280, damping: 24 } }}
+      transition={{ duration: 0.52, ease: [0.22, 1, 0.36, 1] }}
+      {...props}
+    >
+      {children}
+    </motion.section>
+  );
 }
 
 export function Badge({ children, tone = "neutral" }) {
@@ -63,13 +80,54 @@ export function Message({ children, tone = "neutral" }) {
   return <p className={`message message-${tone}`} role="status" aria-live="polite">{children}</p>;
 }
 
-export function Metric({ label, value, detail, accent = false }) {
+// Spring-animated numeric ticker. Animates on the GPU (a single MotionValue drives
+// the text content) and short-circuits to a static value under reduced motion.
+export function AnimatedNumber({ value, reduceMotion = false }) {
+  const systemReduced = useReducedMotion();
+  const still = reduceMotion || systemReduced;
+  const target = Number(value) || 0;
+  const spring = useSpring(0, { stiffness: 150, damping: 22, mass: 0.6 });
+  const display = useTransform(spring, (latest) => Math.round(latest).toLocaleString());
+  useEffect(() => {
+    spring.set(target);
+  }, [target, spring]);
+  if (still) return <span className="animated-number">{target.toLocaleString()}</span>;
+  return <motion.span className="animated-number">{display}</motion.span>;
+}
+
+export function Metric({ label, value, detail, accent = false, reduceMotion = false }) {
   return (
     <div className={`metric ${accent ? "metric-accent" : ""}`}>
       <span>{label}</span>
-      <strong>{value}</strong>
+      <strong>{typeof value === "number" ? <AnimatedNumber value={value} reduceMotion={reduceMotion} /> : value}</strong>
       <small>{detail}</small>
     </div>
+  );
+}
+
+// Pure-CSS shimmer placeholders. Replace plain "Loading…" flashes.
+export function SkeletonCard({ rows = 3, className = "" }) {
+  return (
+    <div className={`skeleton-card ${className}`.trim()} aria-hidden="true">
+      <span className="skeleton skeleton-title" />
+      {Array.from({ length: rows }).map((_, index) => (
+        <span className="skeleton skeleton-line" key={index} style={{ width: `${92 - index * 14}%` }} />
+      ))}
+    </div>
+  );
+}
+
+export function SkeletonRow({ columns = 4, rows = 5 }) {
+  return (
+    <>
+      {Array.from({ length: rows }).map((_, row) => (
+        <tr key={row} className="skeleton-tr" aria-hidden="true">
+          {Array.from({ length: columns }).map((_, column) => (
+            <td key={column}><span className="skeleton skeleton-cell" /></td>
+          ))}
+        </tr>
+      ))}
+    </>
   );
 }
 
@@ -80,10 +138,15 @@ const SECTOR_HUBS = {
   "Sector D": [478, 282]
 };
 
-export function SituationMap({ requests, resources, severity, routePlan }) {
+const FLOOD_LEVELS = { CALM: 0, WATCH: 1, WARNING: 2, EMERGENCY: 3 };
+
+export function SituationMap({ requests, resources, severity, routePlan, reduceMotion = false }) {
+  const systemReduced = useReducedMotion();
+  const still = reduceMotion || systemReduced;
   const pending = requests.filter((request) =>
     request.status === "PENDING" || request.status === "QUEUED_OFFLINE"
   );
+  const floodLevel = FLOOD_LEVELS[severity] ?? 0;
   const lowZones = severity === "CALM" ? "" : ` flood-${severity.toLowerCase()}`;
   const activePairs = new Set();
   if (routePlan?.routeAvailable && Array.isArray(routePlan.path)) {
@@ -92,9 +155,15 @@ export function SituationMap({ requests, resources, severity, routePlan }) {
       activePairs.add(`${routePlan.path[i + 1]}|${routePlan.path[i]}`);
     }
   }
+  const routeHubs = routePlan?.routeAvailable && Array.isArray(routePlan.path)
+    ? routePlan.path.map((sector) => SECTOR_HUBS[sector]).filter(Boolean)
+    : [];
+  const routeD = routeHubs.length > 1 && routeHubs.length === (routePlan?.path?.length || 0)
+    ? routeHubs.map((point, index) => `${index === 0 ? "M" : "L"} ${point[0]} ${point[1]}`).join(" ")
+    : "";
 
   return (
-    <div className="map-frame">
+    <div className={`map-frame flood-glow-${floodLevel}`}>
       <svg
         className="zone-map"
         viewBox="0 0 640 360"
@@ -103,7 +172,7 @@ export function SituationMap({ requests, resources, severity, routePlan }) {
       >
         <title id="zone-map-title">RahatRelay schematic flood response map</title>
         <desc id="zone-map-description">
-          Illustrative map of four demo sectors with Dijkstra flood routing and request/resource markers.
+          Illustrative map of four sectors with Dijkstra flood routing and request/resource markers.
         </desc>
         <rect className={`map-zone low-zone${lowZones}`} x="16" y="16" width="294" height="154" rx="22" />
         <rect className="map-zone" x="330" y="16" width="294" height="154" rx="22" />
@@ -143,6 +212,29 @@ export function SituationMap({ requests, resources, severity, routePlan }) {
             </g>
           );
         })}
+        {routeD && (
+          <>
+            <motion.path
+              key={routeD}
+              className="map-route-draw"
+              d={routeD}
+              fill="none"
+              initial={{ pathLength: still ? 1 : 0, opacity: still ? 0.9 : 0.35 }}
+              animate={{ pathLength: 1, opacity: 0.95 }}
+              transition={{ duration: still ? 0 : 1.1, ease: "easeInOut" }}
+            />
+            {!still && (
+              <motion.circle
+                r="5"
+                className="map-route-dot"
+                style={{ offsetPath: `path("${routeD}")`, offsetRotate: "0deg" }}
+                initial={{ offsetDistance: "0%" }}
+                animate={{ offsetDistance: "100%" }}
+                transition={{ duration: 1.6, repeat: Infinity, repeatDelay: 0.4, ease: "linear", delay: 1.1 }}
+              />
+            )}
+          </>
+        )}
         {pending.map((request, index) => {
           const point = mapPoint(request.area, index);
           const band = priorityBand(request.priorityScore);
@@ -155,6 +247,17 @@ export function SituationMap({ requests, resources, severity, routePlan }) {
               aria-label={`${band.label} request, ${request.area}: ${request.location}`}
             >
               <title>{`${band.label} request — ${request.area}: ${request.location} (${request.priorityScore || 0})`}</title>
+              {pinTone === "critical" && !still && (
+                <motion.circle
+                  className="sonar-ring"
+                  r="12"
+                  style={{ transformBox: "fill-box", transformOrigin: "center" }}
+                  initial={{ scale: 0.6, opacity: 0.5 }}
+                  animate={{ scale: 2.6, opacity: 0 }}
+                  transition={{ duration: 1.8, repeat: Infinity, ease: "easeOut" }}
+                  aria-hidden="true"
+                />
+              )}
               <circle r="12" />
               <text y="4">{pinTone === "critical" ? "!" : pinTone === "high" ? "H" : "R"}</text>
             </g>
@@ -192,7 +295,7 @@ export function SituationMap({ requests, resources, severity, routePlan }) {
         <span><i className="map-legend-route" />Dijkstra safe path</span>
         <span><i className="map-legend-blocked" />Flooded road</span>
       </div>
-      <p className="muted small">Illustrative demo locations only. This map is not GPS or a live flood map.</p>
+      <p className="muted small">Illustrative locations only. This map is not GPS or a live flood map.</p>
     </div>
   );
 }
@@ -212,12 +315,12 @@ export function GuideAccordion({ reduceMotion }) {
     {
       value: "offline",
       title: "The connection is unreliable",
-      body: "Use Go Offline to demonstrate local ticket storage. When online again, Sync Outbox sends queued requests with their original UUIDs, avoiding duplicate tickets."
+      body: "Use Go Offline to store tickets locally. When online again, Sync Outbox sends queued requests with their original UUIDs, avoiding duplicate tickets."
     },
     {
-      value: "demo",
+      value: "overview",
       title: "I am presenting the project",
-      body: "Run the non-destructive Crisis Surge, show the live map and queue, verify the activity ledger, then explain that this is a local demo and does not contact emergency services."
+      body: "Run the non-destructive Crisis Surge drill, show the live map and queue, verify the activity ledger, and explain how the coordination desk supports your community."
     }
   ];
 
@@ -248,7 +351,7 @@ export function TrendChart({ requests }) {
       <div className="chart-well">
         <svg className="telemetry-svg" viewBox="0 0 640 220" role="img" aria-label="Dynamic request priority curve">
           <text x="320" y="114" textAnchor="middle" fill="#90A0BE" fontSize="13">
-            No requests yet — add demo data to animate the curve.
+            No requests yet — add sample data to animate the curve.
           </text>
         </svg>
       </div>
@@ -303,13 +406,13 @@ export function TrendChart({ requests }) {
         <svg className="telemetry-svg" viewBox="0 0 640 220" role="img" aria-label="Dynamic request priority and volume trend chart">
           <defs>
             <linearGradient id="reactCoralAreaGrad" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#FF6B5B" stopOpacity="0.46" />
-              <stop offset="70%" stopColor="#FF6B5B" stopOpacity="0.08" />
-              <stop offset="100%" stopColor="#FF6B5B" stopOpacity="0" />
+              <stop offset="0%" stopColor="#FF7A68" stopOpacity="0.46" />
+              <stop offset="70%" stopColor="#FF7A68" stopOpacity="0.08" />
+              <stop offset="100%" stopColor="#FF7A68" stopOpacity="0" />
             </linearGradient>
             <linearGradient id="reactCoralLineGrad" x1="0" y1="0" x2="1" y2="0">
-              <stop offset="0%" stopColor="#E0A96D" />
-              <stop offset="45%" stopColor="#FF6B5B" />
+              <stop offset="0%" stopColor="#EAD6B7" />
+              <stop offset="45%" stopColor="#FF7A68" />
               <stop offset="100%" stopColor="#FF9A8B" />
             </linearGradient>
           </defs>
@@ -347,8 +450,8 @@ export function TrendChart({ requests }) {
 
 export function NeedDonutChart({ requests }) {
   const palette = [
-    { key: "RESCUE", label: "Rescue", color: "#FF6B5B" },
-    { key: "MEDICAL", label: "Medical", color: "#E0A96D" },
+    { key: "RESCUE", label: "Rescue", color: "#FF7A68" },
+    { key: "MEDICAL", label: "Medical", color: "#EAD6B7" },
     { key: "FOOD", label: "Food & Water", color: "#44DFD0" },
     { key: "SHELTER", label: "Shelter", color: "#7AA2FF" }
   ];
@@ -399,7 +502,7 @@ export function NeedDonutChart({ requests }) {
               })
           )}
           <circle cx={cx} cy={cy} r="49" fill="#0F182B" stroke="rgba(231,220,200,0.14)" strokeWidth="1.5" />
-          <text x={cx} y={cy - 4} textAnchor="middle" fill="#F4EDE0" fontSize="26" fontWeight="700" fontFamily="Martian Mono, monospace">
+          <text x={cx} y={cy - 4} textAnchor="middle" fill="#EAD6B7" fontSize="26" fontWeight="700" fontFamily="Martian Mono, monospace">
             {total}
           </text>
           <text x={cx} y={cy + 16} textAnchor="middle" fill="#90A0BE" fontSize="10" letterSpacing="0.12em">
@@ -500,7 +603,7 @@ export function RadialGauge({ id, ratio, colorA, colorB, label, caption }) {
           strokeDasharray={`${dash} ${arcLen.toFixed(1)}`}
           className="radial-arc"
         />
-        <text x={cx} y={cy - 18} textAnchor="middle" fill="#F4EDE0" fontSize="22" fontWeight="700" fontFamily="Martian Mono, monospace">
+        <text x={cx} y={cy - 18} textAnchor="middle" fill="#EAD6B7" fontSize="22" fontWeight="700" fontFamily="Martian Mono, monospace">
           {pct}%
         </text>
         <text x={cx} y={cy} textAnchor="middle" fill="#9EB0CE" fontSize="11">
@@ -717,7 +820,7 @@ export function LocationPicker({
             <text className="loc-pad-title" x="341" y="148">Sector D · Block D Drainage</text>
             <g className="location-pin-group" transform={`translate(${pin.x}, ${pin.y})`}>
               <circle r="15" className="location-pin-pulse" />
-              <circle r="6" fill="#FF6B5B" stroke="#F4EDE0" strokeWidth="2" />
+              <circle r="6" fill="#FF7A68" stroke="#EAD6B7" strokeWidth="2" />
             </g>
           </svg>
 

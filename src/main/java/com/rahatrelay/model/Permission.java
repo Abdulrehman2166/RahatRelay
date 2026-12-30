@@ -25,7 +25,10 @@ public enum Permission {
     REPORTS_READ("reports.read"),
     TENANTS_MANAGE("tenants.manage"),
     SYSTEM_DEMO("system.demo"),
-    DEMO_SURGE("demo.surge");
+    DEMO_SURGE("demo.surge"),
+    LISTINGS_CREATE("listings.create"),
+    LISTINGS_APPROVE("listings.approve"),
+    HOME_REQUESTS_MANAGE("home.requests.manage");
 
     private final String code;
 

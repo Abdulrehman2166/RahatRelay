@@ -70,7 +70,9 @@ public class AssignmentService {
             }
 
             try {
-                requests.save(req.withStatus(RequestStatus.ASSIGNED, resourceId));
+                if (!requests.casStatus(requestId, RequestStatus.PENDING, RequestStatus.ASSIGNED, resourceId)) {
+                    throw new AssignmentConflictException("Request status changed, try again");
+                }
             } catch (RuntimeException e) {
                 try {
                     resources.releaseIfAssigned(resourceId, requestId);
@@ -126,7 +128,10 @@ public class AssignmentService {
                     }
                     released = resources.releaseIfAssigned(resourceId, requestId);
                     try {
-                        requests.save(req.withStatus(RequestStatus.COMPLETED, resourceId));
+                        if (!requests.casStatus(requestId, RequestStatus.ASSIGNED,
+                                RequestStatus.COMPLETED, resourceId)) {
+                            throw new AssignmentConflictException("Request status changed, try again");
+                        }
                     } catch (RuntimeException e) {
                         if (released) {
                             try {
@@ -141,7 +146,9 @@ public class AssignmentService {
                     if (resourceLocked) resourceLock.unlock();
                 }
             } else {
-                requests.save(req.withStatus(RequestStatus.COMPLETED, null));
+                if (!requests.casStatus(requestId, RequestStatus.ASSIGNED, RequestStatus.COMPLETED, null)) {
+                    throw new AssignmentConflictException("Request status changed, try again");
+                }
             }
 
             audit.record(coordinator, "COMPLETED",

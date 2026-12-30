@@ -84,8 +84,21 @@ public final class RolePermissions {
                 Permission.PROFILE_READ,
                 Permission.PROFILE_UPDATE
         )));
-        permissions.put(UserRole.COORDINATOR, COORDINATOR_OPERATIONS);
-        permissions.put(UserRole.AGENCY_ADMIN, AGENCY_ADMIN_OPERATIONS);
+        permissions.put(UserRole.PROVIDER, union(BASIC_OPERATIONS, EnumSet.of(
+                Permission.PROFILE_READ,
+                Permission.PROFILE_UPDATE,
+                Permission.LISTINGS_CREATE,
+                Permission.HOME_REQUESTS_MANAGE
+        )));
+        permissions.put(UserRole.COORDINATOR, union(COORDINATOR_OPERATIONS, EnumSet.of(
+                Permission.LISTINGS_APPROVE,
+                Permission.HOME_REQUESTS_MANAGE
+        )));
+        permissions.put(UserRole.AGENCY_ADMIN, union(AGENCY_ADMIN_OPERATIONS, EnumSet.of(
+                Permission.LISTINGS_CREATE,
+                Permission.LISTINGS_APPROVE,
+                Permission.HOME_REQUESTS_MANAGE
+        )));
         permissions.put(UserRole.AUDITOR, EnumSet.of(
                 Permission.REQUESTS_READ,
                 Permission.RESOURCES_READ,

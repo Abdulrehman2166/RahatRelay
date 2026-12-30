@@ -350,7 +350,7 @@ async function createSqliteAdapter(filePath, persistent) {
   return {
     driver: persistent ? `sqlite (${mode})` : `sqlite-ephemeral (${mode})`,
     persistent,
-    label: persistent ? "SQLite (Local File)" : "SQLite (/tmp Serverless Demo)",
+    label: persistent ? "SQLite (Local File)" : "SQLite (/tmp Serverless)",
     path: filePath,
     dialect: "sqlite",
     auditOrderColumn: "rowid",
@@ -529,18 +529,46 @@ async function runSchemaAndSeed(adapter, isPg) {
       completed_at TEXT,
       message TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS service_listings (
+      id TEXT PRIMARY KEY,
+      provider_username TEXT NOT NULL REFERENCES users(username),
+      provider_name TEXT NOT NULL,
+      category TEXT NOT NULL,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL,
+      area TEXT NOT NULL,
+      phone TEXT NOT NULL,
+      pkr_min INTEGER NOT NULL,
+      pkr_max INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'PENDING',
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS home_service_requests (
+      id TEXT PRIMARY KEY,
+      listing_id TEXT NOT NULL REFERENCES service_listings(id),
+      customer_username TEXT NOT NULL DEFAULT 'guest',
+      customer_name TEXT NOT NULL,
+      customer_phone TEXT NOT NULL,
+      issue TEXT NOT NULL,
+      address TEXT NOT NULL,
+      preferred_time TEXT NOT NULL DEFAULT '',
+      estimated_pkr_min INTEGER NOT NULL DEFAULT 0,
+      estimated_pkr_max INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'REQUESTED',
+      created_at TEXT NOT NULL
+    );
   `);
 
   const now = new Date().toISOString();
   await adapter.execute(
     "INSERT INTO organizations(id,name,created_at) VALUES(?,?,?) ON CONFLICT(id) DO NOTHING",
-    ["demo-org", "RahatRelay Demo", now]
+    ["demo-org", "RahatRelay", now]
   );
   await adapter.execute(
     "INSERT INTO districts(id,organization_id,name) VALUES(?,?,?) ON CONFLICT(id) DO NOTHING",
-    ["demo-district", "demo-org", "Demo District"]
+    ["demo-district", "demo-org", "RahatRelay District"]
   );
-  for (const ver of [1, 2, 3, 4]) {
+  for (const ver of [1, 2, 3, 4, 5]) {
     await adapter.execute(
       "INSERT INTO schema_migrations(version,applied_at) VALUES(?,?) ON CONFLICT(version) DO NOTHING",
       [ver, now]
@@ -642,18 +670,41 @@ async function runSchemaAndSeed(adapter, isPg) {
   }
 
   const demoUsers = [
-    ["admin", "admin123", "ADMIN"],
-    ["coord", "coord123", "COORDINATOR"],
-    ["volunteer", "vol123", "VOLUNTEER"]
+    ["admin", "admin123", "ADMIN", "Ayesha Khan"],
+    ["coord", "coord123", "COORDINATOR", "Bilal Ahmed"],
+    ["volunteer", "vol123", "VOLUNTEER", "Sara Malik"],
+    ["electrician", "electric123", "PROVIDER", "Raza Electrical"],
+    ["plumber", "plumber123", "PROVIDER", "Zainab Plumbing"],
+    ["sanitary", "sanitary123", "PROVIDER", "Hamza Sanitary Works"],
+    ["technician", "tech123", "PROVIDER", "Faisal Appliance Care"]
   ];
-  for (const [username, password, role] of demoUsers) {
+  for (const [username, password, role, displayName] of demoUsers) {
     const existing = await adapter.queryOne("SELECT username FROM users WHERE username=?", [username]);
     if (!existing) {
       const salt = PasswordHasher.newSaltBase64();
       const hash = PasswordHasher.hashBase64(password, salt);
       await adapter.execute(
-        "INSERT INTO users(username,role,salt_base64,hash_base64,status,organization_id,district_id,failed_login_attempts,created_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(username) DO NOTHING",
-        [username, role, salt, hash, "ACTIVE", "demo-org", "demo-district", 0, now]
+        "INSERT INTO users(username,role,salt_base64,hash_base64,status,organization_id,district_id,failed_login_attempts,display_name,created_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(username) DO NOTHING",
+        [username, role, salt, hash, "ACTIVE", "demo-org", "demo-district", 0, displayName, now]
+      );
+    } else if (!existing.display_name) {
+      await adapter.execute("UPDATE users SET display_name=? WHERE username=?", [displayName, username]);
+    }
+  }
+
+  const listingsCount = await adapter.queryOne("SELECT COUNT(*) AS c FROM service_listings");
+  if (Number(listingsCount?.c || 0) === 0) {
+    const demoListings = [
+      ["LST-RAZA-01", "electrician", "Raza Electrical", "ELECTRICAL", "Certified home wiring, sockets & fan repair", "Same-day safe wiring, socket, breaker, fan and light repairs. Free inspection with booking.", "Sector A & B", "+923001112233", 800, 3500],
+      ["LST-ZAINAB-01", "plumber", "Zainab Plumbing", "PLUMBING", "Tap, mixer, pipe leak & drain clearing", "Leaking taps, blocked drains, U-trap cleaning and pipe joint sealing with genuine parts.", "Sector A & C", "+923002223344", 700, 2800],
+      ["LST-HAMZA-01", "sanitary", "Hamza Sanitary Works", "SANITARY", "Toilet flush, commode fitting & bathroom hygiene", "Running toilets, cistern parts, silicone sealing and deep bathroom sanitation.", "Sector B", "+923003334455", 600, 2500],
+      ["LST-FAISAL-01", "technician", "Faisal Appliance Care", "APPLIANCE", "Geyser, fridge, AC & washing machine service", "Trained technician for heaters, fridges, AC filters and washer maintenance.", "Sector C", "+923004445566", 1200, 4500],
+      ["LST-BILAL-01", "coord", "Bilal Civil & Paint", "CIVIL", "Wall crack patching, plaster & interior paint", "Damp-proof patching, putty, primer and clean interior finishing after leak repair.", "Sector A & B", "+923005556677", 2000, 6500]
+    ];
+    for (const [id, u, name, cat, title, desc, area, phone, min, max] of demoListings) {
+      await adapter.execute(
+        "INSERT INTO service_listings(id,provider_username,provider_name,category,title,description,area,phone,pkr_min,pkr_max,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,'APPROVED',?) ON CONFLICT(id) DO NOTHING",
+        [id, u, name, cat, title, desc, area, phone, min, max, now]
       );
     }
   }

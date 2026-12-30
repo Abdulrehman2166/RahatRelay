@@ -1,4 +1,4 @@
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, MotionConfig, motion, useReducedMotion } from "framer-motion";
 import {
   useCallback,
   useEffect,
@@ -7,6 +7,7 @@ import {
   useState
 } from "react";
 import {
+  AnimatedNumber,
   Badge,
   Button,
   Card,
@@ -14,28 +15,36 @@ import {
   LocationPicker,
   Message,
   Metric,
-  NeedDonutChart,
   PageHeading,
-  RadialGauge,
   SectionTitle,
-  SectorLoadBars,
+  SkeletonCard,
+  SkeletonRow,
   SituationMap,
   TrendChart
 } from "./components.jsx";
 import { extractGpsCoords, parseSmsPayload, priorityBand, requestStatus, scoreTriage } from "./domain.js";
 import { CITIZEN_I18N } from "./i18n.js";
 import { buildRescuePassPayload, renderQrSvgMarkup } from "./qr.js";
-import { matchVoiceCommand, parseVoiceTranscript } from "./voice.js";
+import { matchVoiceCommand, parseVoiceTranscript, prefersReducedMotion, speakText } from "./voice.js";
+import HeroStage from "./HeroStage.jsx";
+import ScrollStory from "./ScrollStory.jsx";
+import { AiDrawers, GreetingBanner, HomeHelpPage, ProviderPortalPage } from "./DualMode.jsx";
+import ToastRail from "./ToastRail.jsx";
+import CommandPalette from "./CommandPalette.jsx";
+import { dismissToast, enqueueToast, TOAST_DEFAULT_DURATION } from "./toastRail.js";
+import { buildPaletteItems } from "./commandPalette.js";
+import { ChamferButton, Reveal, ScrollProgressRibbon, SignalPill, StaggerGroup, StaggerItem } from "./FuturisticUI.jsx";
+import { AuditVelocitySparkline, FleetCapacityGauges, NeedsDonut, SectorPressureChart } from "./TelemetryCharts.jsx";
 
-import floodIllustration from "../../src/main/resources/web/images/flood-response.jpg";
-import requestIllustration from "../../src/main/resources/web/images/request-help.jpg";
-import trackerIllustration from "../../src/main/resources/web/images/track-request.jpg";
-import dispatchIllustration from "../../src/main/resources/web/images/dispatch-team.jpg";
-import reliefIllustration from "../../src/main/resources/web/images/relief-supplies.jpg";
-import guideIllustration from "../../src/main/resources/web/images/help-guide.jpg";
-import accountIllustration from "../../src/main/resources/web/images/team-account.jpg";
-import auditIllustration from "../../src/main/resources/web/images/activity-record.jpg";
-import settingsIllustration from "../../src/main/resources/web/images/display-settings.jpg";
+import floodIllustration from "./assets/images/flood-response.jpg";
+import requestIllustration from "./assets/images/request-help.jpg";
+import trackerIllustration from "./assets/images/track-request.jpg";
+import dispatchIllustration from "./assets/images/dispatch-team.jpg";
+import reliefIllustration from "./assets/images/relief-supplies.jpg";
+import guideIllustration from "./assets/images/help-guide.jpg";
+import accountIllustration from "./assets/images/team-account.jpg";
+import auditIllustration from "./assets/images/activity-record.jpg";
+import settingsIllustration from "./assets/images/display-settings.jpg";
 
 const OUTBOX_KEY = "rahatrelay_outbox_v1";
 const LAST_TICKET_KEY = "rr_last_ticket_id";
@@ -47,12 +56,24 @@ function normalizeApiBase(raw) {
   if (!/^https?:\/\/[^/\s]+/i.test(value)) return "";
   return value;
 }
+// Only network failures and 5xx mean "server unavailable"; 4xx is a validation error.
+const isRetryableError = (error) =>
+  !error || error.status === undefined || error.status === 0 || error.status >= 500;
+
+const escapeCsvCell = (value) => {
+  let text = String(value ?? "");
+  if (/^[=+\-@\t\r]/.test(text)) text = "'" + text;
+  return `"${text.replaceAll('"', '""')}"`;
+};
+
 const PAGE_TITLES = {
   home: "Home",
   resident: "Request help",
   tracker: "Track request",
   command: "Dispatch requests",
   relief: "Food & supplies",
+  homehelp: "Home help & brands",
+  provider: "Provider portal",
   guide: "How to use",
   account: "Sign in / account",
   logbook: "Activity record",
@@ -76,14 +97,37 @@ const PAGE_GROUPS = [
     ]
   },
   {
+    label: "Year-round home help",
+    pages: [
+      ["homehelp", "Home help & brands", "07"],
+      ["provider", "Provider portal", "08"]
+    ]
+  },
+  {
     label: "Help & settings",
     pages: [
-      ["guide", "How to use", "07"],
-      ["account", "Team account", "08"],
-      ["style", "Display settings", "09"]
+      ["guide", "How to use", "09"],
+      ["account", "Team account", "10"],
+      ["style", "Display settings", "11"]
     ]
   }
 ];
+// Page-level access policy. Empty list => public page. Non-empty => the signed-in
+// user must hold at least one of the listed permission codes. This mirrors the
+// server-side RolePermissions policy; every API check still stays authoritative.
+const PAGE_ACCESS = {
+  home: [],
+  resident: [],
+  tracker: [],
+  homehelp: [],
+  guide: [],
+  account: [],
+  style: [],
+  command: ["requests.assign"],
+  relief: ["donations.claim", "donations.manage", "donations.create"],
+  logbook: ["audit.read"],
+  provider: ["listings.create", "home.requests.manage"]
+};
 const SEVERITY = {
   CALM: { label: "Calm", value: 28, floodLevel: 0 },
   WATCH: { label: "Watch", value: 50, floodLevel: 1 },
@@ -195,6 +239,9 @@ export default function App() {
     () => localStorage.getItem(LAST_TICKET_KEY) || ""
   );
   const [toasts, setToasts] = useState([]);
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [ledgerSweep, setLedgerSweep] = useState(null);
+  const [busy, setBusy] = useState({});
   const [loadError, setLoadError] = useState("");
   const [live, setLive] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -204,6 +251,13 @@ export default function App() {
   const [smsNotice, setSmsNotice] = useState(null);
   const [loginForm, setLoginForm] = useState({ username: "", password: "" });
   const [loginNotice, setLoginNotice] = useState(null);
+  const [authTab, setAuthTab] = useState("signin");
+  const [showLoginPass, setShowLoginPass] = useState(false);
+  const [showRegPass, setShowRegPass] = useState(false);
+  const [regForm, setRegForm] = useState({ fullName: "", username: "", phone: "", password: "", confirm: "", role: "RESIDENT" });
+  const [regErrors, setRegErrors] = useState({});
+  const [regNotice, setRegNotice] = useState(null);
+  const [welcome, setWelcome] = useState(null);
   const [auditCheck, setAuditCheck] = useState(null);
   const [surgeStatus, setSurgeStatus] = useState(null);
   const [surgeMessage, setSurgeMessage] = useState("");
@@ -226,9 +280,14 @@ export default function App() {
   const [voiceMode, setVoiceMode] = useState(null);
   const [voiceTranscriptNote, setVoiceTranscriptNote] = useState("");
   const [printModal, setPrintModal] = useState(null);
+  const [drawer, setDrawer] = useState(null);
   const recognitionRef = useRef(null);
   const authTokenRef = useRef(auth.token);
+  const requestSnapshotRef = useRef(null);
+  const slaAlertRef = useRef(0);
   authTokenRef.current = auth.token;
+  const systemReducedMotion = useReducedMotion();
+  const motionReduced = reduceMotion || systemReducedMotion;
   const citizenDict = CITIZEN_I18N[lang] || CITIZEN_I18N.en;
 
   const isSignedIn = Boolean(auth.token && auth.username);
@@ -240,6 +299,14 @@ export default function App() {
   const canClaim = isSignedIn && hasPermission("donations.claim");
   const canVerify = isSignedIn && hasPermission("audit.verify");
   const canRunSurge = isSignedIn && hasPermission("demo.surge");
+  const canViewPage = useCallback(
+    (key) => {
+      const required = PAGE_ACCESS[key] || [];
+      if (required.length === 0) return true;
+      return isSignedIn && required.some((permission) => auth.permissions.includes(permission));
+    },
+    [auth.permissions, isSignedIn]
+  );
 
   const apiUrl = useCallback(
     (path) => (apiBase ? `${apiBase}${path}` : path),
@@ -261,18 +328,90 @@ export default function App() {
       }
     }
     if (!response.ok) {
-      throw new Error(data.error || `Request failed (${response.status})`);
+      const error = new Error(data.error || `Request failed (${response.status})`);
+      error.status = response.status;
+      throw error;
     }
     return data;
   }, [apiUrl]);
 
-  const notify = useCallback((message, tone = "success") => {
+  const notify = useCallback((message, tone = "success", options = {}) => {
     const id = createId();
-    setToasts((current) => [...current, { id, message, tone }]);
+    const duration = options.duration || TOAST_DEFAULT_DURATION;
+    setToasts((current) => enqueueToast(current, {
+      id,
+      message,
+      tone,
+      title: options.title,
+      action: options.action,
+      duration,
+      shake: options.shake ?? tone === "error"
+    }));
     window.setTimeout(() => {
-      setToasts((current) => current.filter((toast) => toast.id !== id));
-    }, 3600);
+      setToasts((current) => dismissToast(current, id));
+    }, duration);
   }, []);
+
+  const dismissToastById = useCallback((id) => {
+    setToasts((current) => dismissToast(current, id));
+  }, []);
+
+  // Runs an async action while marking its button as busy (guards double-clicks).
+  const runBusy = useCallback(async (key, task) => {
+    setBusy((current) => ({ ...current, [key]: true }));
+    try {
+      return await task();
+    } finally {
+      setBusy((current) => {
+        const next = { ...current };
+        delete next[key];
+        return next;
+      });
+    }
+  }, []);
+
+  // Diff the freshly-loaded queue against the previous snapshot and toast real
+  // state changes (new requests, assignments, completions). Never blocks SSE.
+  const announceChanges = useCallback((nextRequests) => {
+    const previous = requestSnapshotRef.current;
+    const snapshot = new Map();
+    nextRequests.forEach((request) => snapshot.set(request.id, request.status));
+    if (!previous) {
+      requestSnapshotRef.current = snapshot;
+      return;
+    }
+    let newIncoming = 0;
+    let assigned = 0;
+    let completed = 0;
+    let firstId = "";
+    nextRequests.forEach((request) => {
+      const before = previous.get(request.id);
+      if (before === undefined) {
+        if (request.status === "PENDING") {
+          newIncoming += 1;
+          if (!firstId) firstId = request.id;
+        }
+      } else if (before !== request.status) {
+        if (request.status === "ASSIGNED") assigned += 1;
+        else if (request.status === "COMPLETED") completed += 1;
+      }
+    });
+    requestSnapshotRef.current = snapshot;
+    if (newIncoming === 1) {
+      const match = nextRequests.find((request) => request.id === firstId);
+      notify(`New request ${shortId(firstId)} · ${match?.area || "field"}`, "warning", {
+        title: "Incoming request",
+        action: { label: "View", page: "command" }
+      });
+    } else if (newIncoming > 1) {
+      notify(`${newIncoming} new requests received`, "warning", {
+        title: "Incoming requests",
+        action: { label: "View", page: "command" }
+      });
+    }
+    if (assigned) notify(`${assigned} ticket(s) assigned to teams`, "success", { title: "Dispatch updated" });
+    if (completed) notify(`${completed} ticket(s) completed`, "success", { title: "Ticket closed" });
+  }, [notify]);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -308,6 +447,7 @@ export default function App() {
       setDonations(donationData.items || []);
       setAudit(auditData.items || []);
       setLoadError("");
+      announceChanges(combinedRequests);
       return combinedRequests;
     } catch (error) {
       setLoadError(`Could not load the local response desk: ${error.message}`);
@@ -315,7 +455,7 @@ export default function App() {
     } finally {
       setLoading(false);
     }
-  }, [api]);
+  }, [api, announceChanges]);
 
   const refreshSurgeStatus = useCallback(async () => {
     if (!canRunSurge) return;
@@ -387,7 +527,12 @@ export default function App() {
           ...current,
           username: me.username,
           role: me.role,
-          permissions: me.permissions || []
+          permissions: me.permissions || [],
+          displayName: me.displayName || me.username,
+          greeting: me.greeting || "",
+          urduGreeting: me.urduGreeting || "",
+          subtitle: me.subtitle || "",
+          urduSubtitle: me.urduSubtitle || ""
         }));
       })
       .catch(() => {
@@ -463,14 +608,23 @@ export default function App() {
 
   useEffect(() => {
     const handleShortcut = (event) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "g") {
+      const key = event.key.toLowerCase();
+      if ((event.ctrlKey || event.metaKey) && key === "g") {
         event.preventDefault();
-        setPage("command");
+        if (canViewPage("command")) setPage("command");
+      }
+      if ((event.ctrlKey || event.metaKey) && key === "k") {
+        event.preventDefault();
+        setCommandOpen((open) => !open);
       }
     };
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
-  }, []);
+  }, [canViewPage]);
+
+  useEffect(() => {
+    if (!canViewPage(page)) setPage("home");
+  }, [page, canViewPage]);
 
   useEffect(() => {
     const fonts = [
@@ -521,9 +675,8 @@ export default function App() {
     )[0] || null;
   }, [lastTicketId, requests]);
 
-  const pendingCount = requests.filter((request) =>
-    request.status === "PENDING" || request.status === "QUEUED_OFFLINE"
-  ).length;
+  // QUEUED_OFFLINE rows mirror the outbox; count them once via outbox.length.
+  const pendingCount = requests.filter((request) => request.status === "PENDING").length;
   const assignedCount = requests.filter((request) => request.status === "ASSIGNED").length;
   const completedCount = requests.filter((request) => request.status === "COMPLETED").length;
   const freeResourceCount = resources.filter((resource) => resource.available).length;
@@ -562,11 +715,46 @@ export default function App() {
 
   function navigate(nextPage) {
     if (!(nextPage in PAGE_TITLES)) return;
+    if (!canViewPage(nextPage)) return;
     setPage(nextPage);
   }
 
   function goTo(nextPage) {
     return () => navigate(nextPage);
+  }
+
+  const paletteItems = useMemo(
+    () => buildPaletteItems({
+      pageGroups: PAGE_GROUPS,
+      canViewPage,
+      requests,
+      permissions: auth.permissions
+    }),
+    [canViewPage, requests, auth.permissions]
+  );
+
+  function handlePaletteSelect(item) {
+    setCommandOpen(false);
+    const target = item?.target;
+    if (!target) return;
+    if (target.type === "page") {
+      navigate(target.page);
+    } else if (target.type === "ticket") {
+      setLastTicketId(target.id);
+      navigate("tracker");
+    } else if (target.type === "action") {
+      if (target.action === "rahat-ai") setDrawer("ai");
+      else if (target.action === "copilot") setDrawer("copilot");
+      else if (target.action === "verify-ledger") { navigate("logbook"); verifyLedger(); }
+      else if (target.action === "crisis-surge") { navigate("command"); runSurge(); }
+      else if (target.action === "toggle-motion") setReduceMotion((value) => !value);
+    }
+  }
+
+  function handleToastAction(toast) {
+    const target = toast?.action?.page;
+    if (target && canViewPage(target)) navigate(target);
+    dismissToastById(toast.id);
   }
 
   function persistOutbox(nextOutbox) {
@@ -637,10 +825,15 @@ export default function App() {
       await loadAll();
       navigate("tracker");
     } catch (error) {
-      queueLocalTicket(payload);
-      setRequestNotice({ tone: "warning", text: `The server could not accept this ticket (${error.message}). It is saved locally as ${payload.id}.` });
-      notify("Server unavailable. Ticket saved in the local outbox.", "warning");
-      navigate("tracker");
+      if (isRetryableError(error)) {
+        queueLocalTicket(payload);
+        setRequestNotice({ tone: "warning", text: `The server could not accept this ticket (${error.message}). It is saved locally as ${payload.id}.` });
+        notify("Server unavailable. Ticket saved in the local outbox.", "warning");
+        navigate("tracker");
+      } else {
+        setRequestNotice({ tone: "error", text: error.message });
+        notify(error.message, "error");
+      }
     }
   }
 
@@ -655,7 +848,7 @@ export default function App() {
     const payload = { id: createId(), ...parsed, source: "SMS_BRIDGE", smsPayload: smsText.trim() };
     if (!online) {
       queueLocalTicket(payload);
-      setSmsNotice({ tone: "warning", text: "SMS demo request saved locally. Sync it when the connection returns." });
+      setSmsNotice({ tone: "warning", text: "SMS request saved locally. Sync it when the connection returns." });
       navigate("tracker");
       return;
     }
@@ -665,14 +858,18 @@ export default function App() {
         body: JSON.stringify({ id: payload.id, message: payload.smsPayload })
       });
       setLastTicketId(response.request.id);
-      setSmsNotice({ tone: "success", text: `Demo request created: ${response.request.id}.` });
-      notify("SMS simulator request created.");
+      setSmsNotice({ tone: "success", text: `Request created: ${response.request.id}.` });
+      notify("Field SMS request created.");
       await loadAll();
       navigate("tracker");
     } catch (error) {
-      queueLocalTicket(payload);
-      setSmsNotice({ tone: "warning", text: `Could not reach the server (${error.message}); the request is queued locally.` });
-      navigate("tracker");
+      if (isRetryableError(error)) {
+        queueLocalTicket(payload);
+        setSmsNotice({ tone: "warning", text: `Could not reach the server (${error.message}); the request is queued locally.` });
+        navigate("tracker");
+      } else {
+        setSmsNotice({ tone: "error", text: error.message });
+      }
     }
   }
 
@@ -699,13 +896,83 @@ export default function App() {
         }
         synced += 1;
       } catch (error) {
-        if (error.message.toLowerCase().includes("duplicate")) synced += 1;
+        if (error.status === 409 || /duplicate request id/i.test(error.message)) synced += 1;
+        else if (!isRetryableError(error)) { /* drop invalid 4xx item */ }
         else remaining.push(item);
       }
     }
     persistOutbox(remaining);
     notify(`${synced} request(s) synced; ${remaining.length} still waiting.`, remaining.length ? "warning" : "success");
     await loadAll();
+  }
+
+  function greetAloud(g) {
+    if (!g || !speakText) return;
+    const text = lang === "ur"
+      ? `${g.urduGreeting || g.greeting || ""} ${g.urduSubtitle || g.subtitle || ""}`.trim()
+      : `${g.greeting || ""} ${g.subtitle || ""}`.trim();
+    if (text) speakText(text, lang === "ur" ? "ur" : "auto", { reducedMotion: reduceMotion || prefersReducedMotion() });
+  }
+
+  function applyAuthSession(result) {
+    const nextAuth = {
+      token: result.token,
+      username: result.username,
+      role: result.role,
+      permissions: result.permissions || [],
+      displayName: result.displayName || result.fullName || result.username,
+      greeting: result.greeting || "",
+      urduGreeting: result.urduGreeting || "",
+      subtitle: result.subtitle || "",
+      urduSubtitle: result.urduSubtitle || ""
+    };
+    setAuth(nextAuth);
+    setWelcome(nextAuth);
+    localStorage.setItem("rr_token", nextAuth.token);
+    greetAloud(nextAuth);
+    return nextAuth;
+  }
+
+  function validateReg() {
+    const errors = {};
+    if (regForm.fullName.trim().length < 2) errors.fullName = "Enter your full name (at least 2 characters).";
+    if (!/^[A-Za-z0-9._-]{3,32}$/.test(regForm.username.trim())) errors.username = "Use 3–32 letters, digits, dots, underscores or hyphens.";
+    if (regForm.phone.trim() && !/^\+?[0-9]{7,15}$/.test(regForm.phone.trim().replace(/[\s()-]/g, ""))) errors.phone = "Use 7–15 digits, optional leading +.";
+    if (regForm.password.length < 8) errors.password = "Password must be at least 8 characters.";
+    if (regForm.password !== regForm.confirm) errors.confirm = "Passwords do not match.";
+    return errors;
+  }
+
+  async function submitRegister(event) {
+    event.preventDefault();
+    const errors = validateReg();
+    setRegErrors(errors);
+    if (Object.keys(errors).length) {
+      setRegNotice({ tone: "error", text: "Please correct the highlighted fields." });
+      return;
+    }
+    setRegNotice({ tone: "neutral", text: "Creating your account…" });
+    try {
+      const result = await api("/api/register", {
+        method: "POST",
+        body: JSON.stringify({
+          fullName: regForm.fullName.trim(),
+          username: regForm.username.trim(),
+          phone: regForm.phone.trim(),
+          password: regForm.password,
+          role: regForm.role
+        })
+      });
+      applyAuthSession(result);
+      setRegNotice({ tone: "success", text: `${result.greeting || "Welcome!"} Your account is ready.` });
+      setRegForm({ fullName: "", username: "", phone: "", password: "", confirm: "", role: "RESIDENT" });
+      setAuthTab("signin");
+      notify(result.greeting || `Welcome, ${result.username}.`);
+      await loadAll();
+    } catch (error) {
+      setRegNotice({ tone: "error", text: error.message || "Could not create account." });
+      notify(`Registration failed: ${error.message}`, "error");
+    }
   }
 
   async function submitLogin(event) {
@@ -719,17 +986,10 @@ export default function App() {
           password: loginForm.password
         })
       });
-      const nextAuth = {
-        token: result.token,
-        username: result.username,
-        role: result.role,
-        permissions: result.permissions || []
-      };
-      setAuth(nextAuth);
-      localStorage.setItem("rr_token", nextAuth.token);
+      applyAuthSession(result);
       setLoginForm((current) => ({ ...current, password: "" }));
-      setLoginNotice({ tone: "success", text: `Signed in as ${result.username} (${result.role}).` });
-      notify(`Welcome, ${result.username}.`);
+      setLoginNotice({ tone: "success", text: `${result.greeting || `Signed in as ${result.username}`} (${result.role}).` });
+      notify(result.greeting || `Welcome, ${result.username}.`);
       await loadAll();
     } catch (error) {
       setLoginNotice({ tone: "error", text: error.message || "Sign-in failed." });
@@ -745,7 +1005,8 @@ export default function App() {
       message = `Local sign-out complete; server session could not be revoked: ${error.message}`;
     }
     localStorage.removeItem("rr_token");
-    setAuth({ token: "", username: "", role: "", permissions: [] });
+    setAuth({ token: "", username: "", role: "", permissions: [], displayName: "", greeting: "" });
+    setWelcome(null);
     setLoginNotice({ tone: "success", text: message });
     notify(message, message === "Signed out." ? "success" : "warning");
     await loadAll().catch(() => {});
@@ -855,6 +1116,7 @@ export default function App() {
       notify("Sign in with ledger verification permission.", "warning");
       return;
     }
+    setLedgerSweep(null);
     setAuditCheck({ state: "checking", message: "Checking the complete activity chain…" });
     try {
       const result = await api("/api/audit/verify");
@@ -862,15 +1124,22 @@ export default function App() {
         state: result.valid ? "valid" : "invalid",
         message: `${result.message} (${result.totalRecords} records${result.brokenAtId ? `; broken at ${result.brokenAtId}` : ""})`
       });
+      // The real /api/audit/verify response drives the sweep + seal state — never faked.
+      setLedgerSweep({
+        state: result.valid ? "valid" : "invalid",
+        brokenAtId: result.brokenAtId || null,
+        startedAt: Date.now()
+      });
     } catch (error) {
       setAuditCheck({ state: "invalid", message: `Could not verify ledger: ${error.message}` });
+      setLedgerSweep({ state: "invalid", brokenAtId: null, startedAt: Date.now() });
     }
   }
 
   async function runSurge() {
     if (!canRunSurge) {
       navigate("account");
-      notify("Sign in as an authorized coordinator to run the demo.", "warning");
+      notify("Sign in as an authorized coordinator to run a crisis surge drill.", "warning");
       return;
     }
     setSurgeMessage("Starting the crisis surge…");
@@ -887,7 +1156,7 @@ export default function App() {
     }
   }
 
-  async function loadDemoScenario() {
+  async function loadSampleScenario() {
     const samples = [
       {
         location: "Canal View Street 9",
@@ -925,8 +1194,8 @@ export default function App() {
     await loadAll();
     notify(
       failures.length
-        ? `Added ${added} of ${samples.length} demo requests. ${failures[0]}`
-        : `${added} demo requests added without replacing existing records.`,
+        ? `Added ${added} of ${samples.length} sample requests. ${failures[0]}`
+        : `${added} sample requests added without replacing existing records.`,
       failures.length ? "warning" : "success"
     );
     navigate("command");
@@ -945,15 +1214,13 @@ export default function App() {
         request.assignedResourceId || ""
       ]);
     }
-    const csv = rows.map((row) =>
-      row.map((value) => `"${String(value ?? "").replaceAll('"', '""')}"`).join(",")
-    ).join("\n");
+    const csv = rows.map((row) => row.map(escapeCsvCell).join(",")).join("\n");
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
     const link = document.createElement("a");
     link.href = url;
     link.download = "rahatrelay-requests.csv";
     link.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
     notify("Request list exported as CSV.");
   }
 
@@ -1100,12 +1367,15 @@ export default function App() {
     : currentTicket?.status === "QUEUED_OFFLINE"
       ? 0
       : Math.max(0, steps.indexOf(currentTicket?.status || "PENDING"));
-  const pageAnimation = reduceMotion
+  const pageAnimation = motionReduced
     ? { initial: false, animate: { opacity: 1 }, exit: { opacity: 1 }, transition: { duration: 0 } }
-    : { initial: { opacity: 0, y: 12 }, animate: { opacity: 1, y: 0 }, exit: { opacity: 0, y: -8 }, transition: { duration: 0.32, ease: [0.22, 1, 0.36, 1] } };
+    : { initial: { opacity: 0, y: 8 }, animate: { opacity: 1, y: 0 }, exit: { opacity: 0, y: -8 }, transition: { duration: 0.2, ease: [0.22, 1, 0.36, 1] } };
 
   return (
+    <MotionConfig reducedMotion={motionReduced ? "always" : "user"}>
     <div className="app-shell" data-severity={severity}>
+      <ScrollProgressRibbon reduceMotion={motionReduced} />
+      <div className="severity-glow" aria-hidden="true" />
       <a className="skip-link" href="#main-content">Skip to main content</a>
       <aside className="sidebar">
         <button className="brand-lockup" type="button" onClick={goTo("home")} aria-label="RahatRelay home">
@@ -1114,8 +1384,8 @@ export default function App() {
         </button>
 
         <div className="tide-card">
-          <div className="tide-card-head"><span>DEMO FLOOD LEVEL</span><span className="tide-pulse" /></div>
-          <div className="tide-meter" role="meter" aria-label="Demo flood level" aria-valuemin="0" aria-valuemax="100" aria-valuenow={currentSeverity.value}>
+          <div className="tide-card-head"><span>FLOOD LEVEL</span><span className="tide-pulse" /></div>
+          <div className="tide-meter" role="meter" aria-label="Flood level" aria-valuemin="0" aria-valuemax="100" aria-valuenow={currentSeverity.value}>
             <motion.div
               className="tide-fill"
               animate={{ height: `${currentSeverity.value}%` }}
@@ -1126,30 +1396,35 @@ export default function App() {
         </div>
 
         <nav className="primary-nav" aria-label="Main navigation">
-          {PAGE_GROUPS.map((group) => (
-            <div className="nav-group" key={group.label}>
-              <p>{group.label}</p>
-              {group.pages.map(([key, label, number]) => (
-                <motion.button
-                  type="button"
-                  key={key}
-                  data-page={key}
-                  className={`nav-link ${page === key ? "active" : ""}`}
-                  onClick={goTo(key)}
-                  aria-label={label}
-                  title={label}
-                  aria-current={page === key ? "page" : undefined}
-                  whileHover={reduceMotion ? undefined : { x: 3 }}
-                  transition={{ duration: 0.16 }}
-                >
-                  {page === key && <motion.span className="nav-active-glow" layoutId="nav-active-glow" />}
-                  <span className="nav-index">{number}</span>
-                  <span>{label}</span>
-                  {key === "command" && pendingCount > 0 && <span className="nav-count">{pendingCount}</span>}
-                </motion.button>
-              ))}
-            </div>
-          ))}
+          {PAGE_GROUPS.map((group) => {
+            const visiblePages = group.pages.filter(([key]) => canViewPage(key));
+            if (visiblePages.length === 0) return null;
+            return (
+              <div className="nav-group" key={group.label}>
+                <p>{group.label}</p>
+                {visiblePages.map(([key, label, number]) => (
+                  <motion.button
+                    type="button"
+                    key={key}
+                    data-page={key}
+                    className={`nav-link ${page === key ? "active" : ""}`}
+                    onClick={goTo(key)}
+                    aria-label={label}
+                    title={label}
+                    aria-current={page === key ? "page" : undefined}
+                    whileHover={reduceMotion ? undefined : { x: 3 }}
+                    whileTap={reduceMotion ? undefined : { scale: 0.97 }}
+                    transition={{ duration: 0.16 }}
+                  >
+                    {page === key && <motion.span className="nav-active-glow" layoutId="activeNavPill" />}
+                    <span className="nav-index">{number}</span>
+                    <span>{label}</span>
+                    {key === "command" && pendingCount > 0 && <span className="nav-count">{pendingCount}</span>}
+                  </motion.button>
+                ))}
+              </div>
+            );
+          })}
         </nav>
 
         <div className="sidebar-bottom">
@@ -1179,6 +1454,11 @@ export default function App() {
             <strong>{PAGE_TITLES[page]}</strong>
           </div>
           <div className="topbar-actions">
+            <button type="button" className="loc-pill-btn palette-launch" onClick={() => setCommandOpen(true)} title="Open command palette (Ctrl+K)" aria-label="Open command palette">
+              <span aria-hidden="true">⌕</span> Search <kbd>Ctrl K</kbd>
+            </button>
+            <button type="button" className="loc-pill-btn rr-ai-launch" onClick={() => setDrawer("ai")} title="Open Rahat AI companion — voice & text intake">✦ Rahat AI</button>
+            <button type="button" className="loc-pill-btn rr-copilot-launch" onClick={() => setDrawer("copilot")} title="Open Coordinator Copilot — grounded desk answers">▤ Copilot</button>
             <button type="button" className="loc-pill-btn" onClick={() => setLang((v) => (v === "ur" ? "en" : "ur"))} aria-label="Toggle English or Urdu">
               {citizenDict.toggleLabel}
             </button>
@@ -1192,19 +1472,19 @@ export default function App() {
               <span aria-hidden="true">{voiceMode === "command" ? "◉" : "🎙"}</span>
               {voiceMode === "command" ? "Listening…" : "Voice Cmd"}
             </button>
-            <span className={`network-status ${online ? "online" : "offline"}`}><i />{online ? "Online" : "Offline demo"}</span>
+            <span className={`network-status ${online ? "online" : "offline"}`}><i />{online ? "Online" : "Offline"}</span>
             <label className="severity-control">
               <span className="severity-icon" aria-hidden="true">≋</span>
-              <span className="sr-only">Demo flood level</span>
-              <select aria-label="Demo flood level" value={severity} onChange={(event) => setSeverity(event.target.value)}>
+              <span className="sr-only">Flood level</span>
+              <select aria-label="Flood level" value={severity} onChange={(event) => setSeverity(event.target.value)}>
                 {Object.entries(SEVERITY).map(([key, value]) => (
                   <option value={key} key={key}>{value.label}</option>
                 ))}
               </select>
             </label>
             <button type="button" className={`user-chip ${isSignedIn ? "signed-in" : ""}`} onClick={goTo("account")}>
-              <span className="user-avatar">{isSignedIn ? auth.username.slice(0, 1).toUpperCase() : "G"}</span>
-              {isSignedIn ? `${auth.username} · ${auth.role}` : "Guest"}
+              <span className="user-avatar">{isSignedIn ? (auth.displayName || auth.username).slice(0, 1).toUpperCase() : "G"}</span>
+              {isSignedIn ? `${auth.displayName || auth.username} · ${auth.role}` : "Guest"}
             </button>
             <Button tone="outline" reduceMotion={reduceMotion} onClick={goTo("account")}>
               {isSignedIn ? "Account" : "Sign in"}
@@ -1214,77 +1494,80 @@ export default function App() {
 
         <main id="main-content" className="main-content">
           {loadError && <div className="global-error" role="alert">{loadError} <Button tone="text" onClick={() => loadAll().catch(() => {})}>Retry</Button></div>}
+          <GreetingBanner
+            auth={auth} lang={lang} api={api} notify={notify} loadAll={loadAll}
+            onAuthUpdated={(g) => setAuth((current) => ({
+              ...current, displayName: g.displayName || current.displayName,
+              greeting: g.greeting || current.greeting, urduGreeting: g.urduGreeting || current.urduGreeting,
+              subtitle: g.subtitle || current.subtitle, urduSubtitle: g.urduSubtitle || current.urduSubtitle
+            }))}
+            onNavigate={(dest) => dest === "ai" || dest === "copilot" ? setDrawer(dest) : goTo(dest)}
+          />
           <AnimatePresence mode="wait" initial={false}>
             <motion.div key={page} className="page-container" {...pageAnimation}>
               {page === "home" && (
                 <div className="page-content home-page">
                   <div className="demo-notice">
                     <span className="notice-icon">!</span>
-                    <p><strong>Project demo only.</strong> RahatRelay does not contact emergency services or dispatch a real rescue team. If someone is in immediate danger, call your local emergency number.</p>
+                    <p><strong>Community coordination desk.</strong> RahatRelay connects neighbours, volunteers and local resources. It does not replace emergency services — if someone is in immediate danger, call your local emergency number.</p>
                   </div>
-                  <section className="hero-panel">
-                    <div className="hero-copy">
-                      <p className="eyebrow"><span className="eyebrow-dot" /> FLOOD HELP, COORDINATED LOCALLY</p>
-                      <h1>When water rises,<br /><span>one clear desk matters.</span></h1>
-                      <p className="hero-description">Turn scattered reports into a clear, trackable response queue. Built for community teams working through unreliable connections.</p>
-                      <div className="hero-actions">
-                        <Button reduceMotion={reduceMotion} onClick={goTo("resident")}>Request help <span aria-hidden="true">↗</span></Button>
-                        <Button tone="glass" reduceMotion={reduceMotion} onClick={goTo("command")}>Explore response desk</Button>
-                      </div>
-                      <div className="trust-row"><span>Offline-ready</span><span>Explainable priority</span><span>Protected assignment</span></div>
-                    </div>
-                    <div className="hero-art">
-                      <div className="hero-orbit orbit-one" /><div className="hero-orbit orbit-two" />
-                      <img src={floodIllustration} alt="Local response boat moving through flood water" />
-                      <div className="floating-ticket">
-                        <span className="floating-ticket-label">LATEST WAYBILL</span>
-                        <strong>{shortId(currentTicket?.id || "RR-2048")}</strong>
-                        <span>{currentTicket ? `${currentTicket.area} · ${needLabel(currentTicket.need)}` : "Sector A · Rescue support"}</span>
-                        <StatusBadge status={currentTicket?.status || "ASSIGNED"} />
-                      </div>
-                      <div className="hero-level"><span>DEMO WATER LEVEL</span><strong>{currentSeverity.value}%</strong></div>
-                    </div>
-                  </section>
 
-                  <section className="metric-grid" aria-label="Current demo response summary">
-                    <Metric label="Waiting" value={pendingCount + outbox.length} detail="requests in queue" accent />
-                    <Metric label="Assigned" value={assignedCount} detail="teams in progress" />
-                    <Metric label="Teams free" value={freeResourceCount} detail={`of ${resources.length} resources`} />
-                    <Metric label="Food boxes" value={foodBoxCount} detail="available to share" />
-                  </section>
+                  <HeroStage
+                    pendingCount={pendingCount}
+                    assignedCount={assignedCount}
+                    freeResourceCount={freeResourceCount}
+                    foodBoxCount={foodBoxCount}
+                    auditCount={audit.length}
+                    isSignedIn={isSignedIn}
+                    username={auth.username}
+                    live={live}
+                    onNavigate={navigate}
+                    onOpenVoice={() => startSpeechCapture("command")}
+                    reduceMotion={reduceMotion}
+                  />
 
-                  <section className="telemetry-grid" aria-label="Live operations graphs">
+                  <ScrollStory
+                    auditCount={audit.length}
+                    foodBoxCount={foodBoxCount}
+                    onNavigate={navigate}
+                    onOpenVoice={() => setDrawer("ai")}
+                    reduceMotion={reduceMotion}
+                  />
+
+                  <section className="telemetry-grid" aria-label="Live operations graphs" style={{ marginTop: 24 }}>
                     <Card className="chart-card">
                       <div className="card-heading">
                         <div><p className="eyebrow">LIVE TELEMETRY · AUTO-UPDATING</p><h2>Request Volume &amp; Priority Curve</h2></div>
-                        <Badge tone="navy">{dbHealth?.mode === "java" ? "SSE LIVE" : "DB SYNCED"}</Badge>
+                        <SignalPill tone={dbHealth?.mode === "java" ? "emerald" : "navy"} pulse={dbHealth?.mode === "java"}>{dbHealth?.mode === "java" ? "SSE LIVE" : "DB SYNCED"}</SignalPill>
                       </div>
                       <TrendChart requests={requests} />
                     </Card>
                     <Card className="chart-card">
                       <div className="card-heading">
                         <div><p className="eyebrow">DISTRIBUTION</p><h2>Needs Breakdown</h2></div>
-                        <Badge tone="coral">{requests.length} tickets</Badge>
+                        <SignalPill tone="coral">{requests.length} tickets</SignalPill>
                       </div>
-                      <NeedDonutChart requests={requests} />
+                      <NeedsDonut requests={requests} reduceMotion={motionReduced} />
                     </Card>
                   </section>
 
                   <div className="content-grid two-to-one">
                     <Card className="story-card">
                       <SectionTitle eyebrow="THE RESPONSE FLOW" title="From first report to a recorded action." />
-                      <div className="flow-steps">
+                      <StaggerGroup className="flow-steps">
                         {[
                           ["01", "Report", "A resident shares location, household size and needs."],
                           ["02", "Prioritize", "Visible rules help coordinators review urgent cases first."],
                           ["03", "Dispatch", "Atomic server updates prevent teams being double-booked."],
                           ["04", "Record", "A local audit trail records changes for later review."]
                         ].map(([number, title, copy]) => (
-                          <article className="flow-step" key={number}>
-                            <span>{number}</span><div><h3>{title}</h3><p>{copy}</p></div>
-                          </article>
+                          <StaggerItem key={number}>
+                            <article className="flow-step">
+                              <span>{number}</span><div><h3>{title}</h3><p>{copy}</p></div>
+                            </article>
+                          </StaggerItem>
                         ))}
-                      </div>
+                      </StaggerGroup>
                     </Card>
                     <Card className="activity-card">
                       <div className="card-heading"><div><p className="eyebrow">LIVE DESK</p><h2>Recent activity</h2></div><span className="live-tag"><i />{live ? "LIVE" : "LOCAL"}</span></div>
@@ -1300,22 +1583,6 @@ export default function App() {
                       <Button tone="text" onClick={goTo("logbook")}>Open activity record <span aria-hidden="true">→</span></Button>
                     </Card>
                   </div>
-
-                  <section className="feature-section">
-                    <SectionTitle eyebrow="BUILT FOR THE WHOLE COMMUNITY" title="A clear next step for everyone." note="No account needed to ask for help." />
-                    <div className="feature-grid">
-                      {[
-                        ["02", "Ask for help", "Send a simple request and receive a waybill.", "resident"],
-                        ["03", "Track a request", "Check the latest known ticket status.", "tracker"],
-                        ["04", "Coordinate a response", "Review the team queue and live zone map.", "command"],
-                        ["05", "Share supplies", "See relief stock and record a safe handout.", "relief"]
-                      ].map(([number, title, copy, target]) => (
-                        <button className="feature-card" key={target} onClick={goTo(target)}>
-                          <span>{number}<b aria-hidden="true">↗</b></span><strong>{title}</strong><p>{copy}</p>
-                        </button>
-                      ))}
-                    </div>
-                  </section>
                 </div>
               )}
 
@@ -1374,7 +1641,7 @@ export default function App() {
                           <p>Wait time adds points while the request is in the queue. The team reviews every request; this estimate does not guarantee a response time.</p>
                         </div>
                         <div className="form-footer field-wide">
-                          <p className="muted small">{online ? "This sends a request to the local demo desk only." : "Offline demo: the request will be stored in this browser until you sync."}</p>
+                          <p className="muted small">{online ? "This sends a request to the local coordination desk." : "Offline: the request will be stored in this browser until you sync."}</p>
                           <div className="button-row">
                             <Button type="button" tone="outline" reduceMotion={reduceMotion} onClick={() => { setRequestForm(INITIAL_REQUEST); setRequestNotice(null); setVoiceTranscriptNote(""); }}>{citizenDict.clearBtn}</Button>
                             <Button type="submit" reduceMotion={reduceMotion}>{citizenDict.sendBtn} <span aria-hidden="true">→</span></Button>
@@ -1395,14 +1662,14 @@ export default function App() {
                     </Card>
                   </div>
                   <Card className="sms-card">
-                    <div className="card-heading"><div><p className="eyebrow">LOW-BANDWIDTH DEMO · NO CARRIER</p><h2>SMS / USSD-style simulator</h2><p className="muted">Preview a compact message locally before submitting it to the demo API.</p></div><Badge tone="amber">SIMULATOR</Badge></div>
+                    <div className="card-heading"><div><p className="eyebrow">LOW-BANDWIDTH INTAKE · NO CARRIER</p><h2>SMS / USSD field intake</h2><p className="muted">Preview a compact message locally before submitting it to the intake API.</p></div><Badge tone="amber">FIELD INTAKE</Badge></div>
                     <label className="field"><span>Message <small>Up to 160 characters</small></span><textarea rows="2" maxLength={160} spellCheck="false" value={smsText} onChange={(event) => setSmsText(event.target.value)} /></label>
                     <div className={`sms-preview ${smsPreview.parsed ? "valid" : "invalid"}`} role="status" aria-live="polite">
                       {smsPreview.parsed
                         ? <>Parsed: <strong>{smsPreview.parsed.area}</strong> · {smsPreview.parsed.householdSize} people · {needLabel(smsPreview.parsed.need)} · {scoreTriage(smsPreview.parsed).score}/100</>
                         : `Cannot parse: ${smsPreview.error}`}
                     </div>
-                    <div className="button-row"><Button tone="outline" onClick={() => { setSmsText(SMS_SAMPLE); setSmsNotice(null); }}>Load sample</Button><Button disabled={!smsPreview.parsed} onClick={submitSms}>Create demo request</Button></div>
+                    <div className="button-row"><Button tone="outline" onClick={() => { setSmsText(SMS_SAMPLE); setSmsNotice(null); }}>Load sample</Button><Button disabled={!smsPreview.parsed} onClick={submitSms}>Create request</Button></div>
                     <Message tone={smsNotice?.tone}>{smsNotice?.text}</Message>
                   </Card>
                 </div>
@@ -1461,58 +1728,44 @@ export default function App() {
                 <div className="page-content">
                   <PageHeading eyebrow="RESPONSE TEAM" title="Dispatch requests with confidence." description="Review explainable priorities, check your available fleet, and record a safe assignment." image={dispatchIllustration}>
                     <div className="button-row heading-actions">
-                      <Button tone="outline" onClick={loadDemoScenario}>Add demo requests</Button>
-                      <Button tone="glass" aria-pressed={!online} onClick={() => setOnline((value) => !value)}>{online ? "Go offline" : "Go online"}</Button>
-                      <Button tone="outline" onClick={syncOutbox}>Sync outbox ({outbox.length})</Button>
-                      <Button tone="text" onClick={exportCsv}>Export CSV</Button>
-                      <Button disabled={!canAssign && !canVerify} onClick={openSitrep}>Generate SITREP</Button>
+                      <ChamferButton variant="ghost" size="sm" reduceMotion={motionReduced} onClick={loadSampleScenario}>Add sample requests</ChamferButton>
+                      <ChamferButton variant="ghost" size="sm" reduceMotion={motionReduced} aria-pressed={!online} onClick={() => setOnline((value) => !value)}>{online ? "Go offline" : "Go online"}</ChamferButton>
+                      <ChamferButton variant="ghost" size="sm" reduceMotion={motionReduced} badge={outbox.length} onClick={syncOutbox}>Sync outbox</ChamferButton>
+                      <ChamferButton variant="ghost" size="sm" reduceMotion={motionReduced} onClick={exportCsv}>Export CSV</ChamferButton>
+                      <ChamferButton variant="primary" size="sm" reduceMotion={motionReduced} disabled={!canAssign && !canVerify} onClick={openSitrep}>Generate SITREP</ChamferButton>
                     </div>
                   </PageHeading>
 
                   <div className="metric-grid compact-grid">
-                    <Metric label="Total tickets" value={requests.length} detail="in local queue" />
-                    <Metric label="Pending" value={pendingCount} detail="awaiting a team" accent />
-                    <Metric label="Assigned" value={assignedCount} detail="in progress" />
-                    <Metric label="Completed" value={completedCount} detail="closed tickets" />
-                    <Metric label="Offline outbox" value={outbox.length} detail="waiting to sync" />
+                    <Metric label="Total tickets" value={requests.length} detail="in local queue" reduceMotion={motionReduced} />
+                    <Metric label="Pending" value={pendingCount} detail="awaiting a team" accent reduceMotion={motionReduced} />
+                    <Metric label="Critical (≥80)" value={requests.filter((r) => Number(r.priorityScore || 0) >= 80 && r.status !== "COMPLETED").length} detail="highest triage band" reduceMotion={motionReduced} />
+                    <Metric label="Assigned" value={assignedCount} detail="in progress" reduceMotion={motionReduced} />
+                    <Metric label="Completed" value={completedCount} detail="closed tickets" reduceMotion={motionReduced} />
+                    <Metric label="Units ready" value={freeResourceCount} detail={`of ${resources.length} units`} reduceMotion={motionReduced} />
+                    <Metric label="Food boxes" value={foodBoxCount} detail="remaining stock" reduceMotion={motionReduced} />
+                    <Metric label="Offline outbox" value={outbox.length} detail="waiting to sync" reduceMotion={motionReduced} />
                   </div>
 
-                  <section className="telemetry-grid compact-telemetry" aria-label="Sector load and readiness gauges">
+                  <section className="telemetry-grid compact-telemetry" aria-label="Sector pressure and readiness gauges">
                     <Card className="chart-card">
                       <div className="card-heading">
-                        <div><p className="eyebrow">LIVE ZONE LOAD</p><h2>Requests by Sector</h2></div>
-                        <Badge tone="navy">Dynamic bars</Badge>
+                        <div><p className="eyebrow">LIVE ZONE LOAD</p><h2>Sector Pressure &amp; Critical Load</h2></div>
+                        <SignalPill tone="navy">SEV{currentSeverity.floodLevel} overlay</SignalPill>
                       </div>
-                      <SectorLoadBars requests={requests} />
+                      <SectorPressureChart requests={requests} severity={currentSeverity.floodLevel} reduceMotion={motionReduced} />
                     </Card>
                     <Card className="chart-card">
                       <div className="card-heading">
                         <div><p className="eyebrow">INSTRUMENT PANEL</p><h2>Fleet &amp; Supply Readiness</h2></div>
-                        <Badge tone="green">Real-time</Badge>
+                        <SignalPill tone="emerald" pulse>Real-time</SignalPill>
                       </div>
-                      <div className="gauge-duo">
-                        <RadialGauge
-                          id="fleet"
-                          ratio={resources.length ? freeResourceCount / resources.length : 0}
-                          colorA="#FF6B5B"
-                          colorB="#E0A96D"
-                          label={`${freeResourceCount}/${resources.length}`}
-                          caption="Fleet Ready"
-                        />
-                        <RadialGauge
-                          id="supply"
-                          ratio={totalFoodBoxes ? foodBoxCount / totalFoodBoxes : 0}
-                          colorA="#44DFD0"
-                          colorB="#E0A96D"
-                          label={`${foodBoxCount} boxes`}
-                          caption="Food Reserve"
-                        />
-                      </div>
+                      <FleetCapacityGauges resources={resources} donations={donations} reduceMotion={motionReduced} />
                     </Card>
                   </section>
 
                   <Card className="surge-card">
-                    <div className="surge-copy"><p className="eyebrow">OPTIONAL EXHIBITION DEMO</p><h2>Crisis surge simulation</h2><p>Adds a wave of varied requests over about 15 seconds. Existing records are kept; this is not a real incident.</p></div>
+                    <div className="surge-copy"><p className="eyebrow">TRAINING &amp; LOAD TESTING</p><h2>Crisis surge drill</h2><p>Replays a realistic wave of varied requests over about 15 seconds so coordinators can rehearse. Existing records are kept.</p></div>
                     <div className="surge-controls">
                       <Button tone="coral" disabled={!canRunSurge || Boolean(surgeStatus?.active)} onClick={runSurge}>{surgeStatus?.active ? "Surge running…" : "Run Crisis Surge"}</Button>
                       {!canRunSurge && <span className="muted small">Coordinator/Admin permission required</span>}
@@ -1520,13 +1773,13 @@ export default function App() {
                     <div className={`surge-status ${surgeStatus?.slaAlerts ? "is-alert" : surgeStatus?.active ? "is-running" : ""}`} role="status" aria-live="polite">
                       {surgeMessage || (surgeStatus
                         ? `${surgeStatus.message} (${surgeStatus.submitted}/${surgeStatus.planned} added; ${surgeStatus.slaAlerts} SLA alerts)`
-                        : canRunSurge ? "Ready — no surge is running." : "Sign in with coordinator permission to run this demo.")}
+                        : canRunSurge ? "Ready — no surge is running." : "Sign in with coordinator permission to run this drill.")}
                     </div>
                   </Card>
 
                   <Card className="map-card">
-                    <div className="card-heading"><div><p className="eyebrow">SCHEMATIC · NOT GPS</p><h2>Zone situation map</h2><p className="muted">Pins update with the local request queue. Flood selector highlights low-lying demo sectors.</p></div><Badge tone={live ? "green" : "amber"}>{live ? "LIVE UPDATES" : "LOCAL VIEW"}</Badge></div>
-                    <SituationMap requests={requests} resources={resources} severity={severity} routePlan={routePlan} />
+                    <div className="card-heading"><div><p className="eyebrow">SCHEMATIC · NOT GPS</p><h2>Zone situation map</h2><p className="muted">Pins update with the local request queue. Flood selector highlights low-lying sectors.</p></div><Badge tone={live ? "green" : "amber"}>{live ? "LIVE UPDATES" : "LOCAL VIEW"}</Badge></div>
+                    <SituationMap requests={requests} resources={resources} severity={severity} routePlan={routePlan} reduceMotion={motionReduced} />
                   </Card>
 
                   <div className="content-grid dispatch-grid">
@@ -1534,11 +1787,27 @@ export default function App() {
                       <div className="card-heading"><div><p className="eyebrow">SORTED BY EXPLAINABLE SCORE</p><h2>Priority queue</h2></div><select className="compact-select" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="ALL">All statuses</option><option value="PENDING">Pending</option><option value="ASSIGNED">Assigned</option><option value="COMPLETED">Completed</option><option value="QUEUED_OFFLINE">Queued offline</option><option value="EXPIRED">Expired</option><option value="REJECTED">Rejected</option></select></div>
                       <div className="table-scroll">
                         <table><thead><tr><th>Score</th><th>Ticket</th><th>Area</th><th>Location</th><th>Need</th><th>People</th><th>Status</th><th>Action</th></tr></thead>
-                          <tbody>{filteredRequests.map((request) => (
-                            <tr key={request.id} className={assignRequestId === request.id ? "selected-row" : ""}>
-                              <td><ScoreBadge score={request.priorityScore} breakdown={request.scoreBreakdown} /></td><td className="mono"><button type="button" className="select-ticket" disabled={request.status !== "PENDING"} aria-pressed={assignRequestId === request.id} aria-label={`Select ticket ${shortId(request.id)} for assignment`} onClick={() => setAssignRequestId(request.id)}>{shortId(request.id)}</button></td><td>{request.area || "—"}</td><td>{request.location}</td><td>{needLabel(request.need)}</td><td>{request.householdSize}</td><td><StatusBadge status={request.status} /></td><td>{request.status === "ASSIGNED" ? <div className="button-row"><Button tone="text" onClick={() => openRescuePass(request)}>Rescue Pass</Button><Button tone="outline" disabled={!canAssign} onClick={() => completeRequest(request.id)}>Complete</Button></div> : "—"}</td>
-                            </tr>
-                          ))}{!filteredRequests.length && <TableMessage columns={8}>No requests match this filter.</TableMessage>}</tbody>
+                          <tbody>
+                            {loading && !filteredRequests.length && <SkeletonRow columns={8} rows={5} />}
+                            {filteredRequests.map((request) => (
+                              <motion.tr
+                                key={request.id}
+                                layout={!motionReduced}
+                                className={assignRequestId === request.id ? "selected-row" : ""}
+                                transition={{ type: "spring", stiffness: 380, damping: 32 }}
+                              >
+                                <td><ScoreBadge score={request.priorityScore} breakdown={request.scoreBreakdown} /></td>
+                                <td className="mono"><button type="button" className="select-ticket" disabled={request.status !== "PENDING"} aria-pressed={assignRequestId === request.id} aria-label={`Select ticket ${shortId(request.id)} for assignment`} onClick={() => setAssignRequestId(request.id)}>{shortId(request.id)}</button></td>
+                                <td>{request.area || "—"}</td>
+                                <td>{request.location}</td>
+                                <td>{needLabel(request.need)}</td>
+                                <td>{request.householdSize}</td>
+                                <td><StatusBadge status={request.status} /></td>
+                                <td>{request.status === "ASSIGNED" ? <div className="button-row"><Button tone="text" onClick={() => openRescuePass(request)}>Rescue Pass</Button><Button tone="outline" disabled={!canAssign || busy[`complete:${request.id}`]} onClick={() => runBusy(`complete:${request.id}`, () => completeRequest(request.id))}>{busy[`complete:${request.id}`] ? <><span className="btn-spinner" aria-hidden="true" />Completing…</> : "Complete"}</Button></div> : "—"}</td>
+                              </motion.tr>
+                            ))}
+                            {!loading && !filteredRequests.length && <TableMessage columns={8}>No requests match this filter.</TableMessage>}
+                          </tbody>
                         </table>
                       </div>
                     </Card>
@@ -1548,8 +1817,8 @@ export default function App() {
                       <label className="field"><span>Pending request</span><select value={assignRequestId} onChange={(event) => setAssignRequestId(event.target.value)}><option value="">Choose a request</option>{pendingRequests.map((request) => <option value={request.id} key={request.id}>{shortId(request.id)} · {request.area} · {needLabel(request.need)} · {request.priorityScore}</option>)}</select></label>
                       <label className="field"><span>Available team</span><select value={assignResourceId} onChange={(event) => setAssignResourceId(event.target.value)}><option value="">Choose a team</option>{availableResources.map((resource) => <option value={resource.id} key={resource.id}>{resource.name} · {resource.type} · {resource.area}</option>)}</select></label>
                       <label className="field"><span>Signed-in actor (server-enforced)</span><input value={isSignedIn ? `${auth.username} (${auth.role})` : "Not signed in"} readOnly /></label>
-                      <div className="recommendation-box"><span className="eyebrow">RECOMMENDED TEAM</span><p>{recommendationMessage || "Choose a pending ticket to find the best available match."}</p><Button tone="outline" disabled={!canAssign || !assignRequestId} onClick={recommendAndAssign}>Recommend & assign</Button></div>
-                      <Button disabled={!canAssign} onClick={() => assignSelected()}>{canAssign ? "Assign selected team" : "Sign in to assign"}</Button>
+                      <div className="recommendation-box"><span className="eyebrow">RECOMMENDED TEAM</span><p>{recommendationMessage || "Choose a pending ticket to find the best available match."}</p><Button tone="outline" disabled={!canAssign || !assignRequestId || busy.recommend} onClick={() => runBusy("recommend", () => recommendAndAssign())}>{busy.recommend ? <><span className="btn-spinner" aria-hidden="true" />Recommending…</> : "Recommend & assign"}</Button></div>
+                      <Button disabled={!canAssign || busy.assign} onClick={() => runBusy("assign", () => assignSelected())}>{busy.assign ? <><span className="btn-spinner" aria-hidden="true" />Assigning…</> : (canAssign ? "Assign selected team" : "Sign in to assign")}</Button>
                       <Message tone={assignMessage?.tone}>{assignMessage?.text}</Message>
                       <div className="fleet-list"><div className="card-heading"><h3>Fleet / resources</h3><span className="muted small">{freeResourceCount}/{resources.length} available</span></div>
                         {resources.map((resource) => <div className="fleet-row" key={resource.id}><span className={`fleet-icon ${resource.available ? "free" : ""}`}>{resource.type === "BOAT" ? "B" : resource.type === "MEDICAL_TEAM" ? "M" : "T"}</span><div><strong>{resource.name}</strong><small>{resource.id} · {resource.type} · {resource.area}</small></div><Badge tone={resource.available ? "green" : "muted"}>{resource.available ? "Available" : "In use"}</Badge></div>)}
@@ -1566,21 +1835,30 @@ export default function App() {
                     <Card>
                       <div className="card-heading"><div><p className="eyebrow">LOCAL INVENTORY</p><h2>Food boxes and donations</h2></div><Badge tone={canClaim ? "green" : "amber"}>{canClaim ? "TEAM ACCESS" : "VIEW ONLY"}</Badge></div>
                       <div className="table-scroll"><table><thead><tr><th>Donation</th><th>Donor</th><th>Category</th><th>Remaining</th><th>Expiry / Cold-Chain</th><th>Action</th></tr></thead>
-                        <tbody>{donations.map((donation) => {
+                        <tbody>
+                          {loading && !donations.length && <SkeletonRow columns={6} rows={4} />}
+                          {donations.map((donation) => {
                           const exp = donation.expiryStatus || "OK";
                           const isExpired = exp === "EXPIRED";
                           const expTone = exp === "EXPIRING_SOON" ? "soon" : isExpired ? "expired" : "ok";
+                          const total = Number(donation.totalBoxes || donation.remainingBoxes) || 1;
+                          const stockRatio = Math.max(0, Math.min(1, Number(donation.remainingBoxes) / total));
                           return (
                             <tr key={donation.id} className={isExpired ? "row-expired" : ""}>
                               <td className="mono">{donation.id}</td>
                               <td>{donation.donorName}</td>
                               <td>{donation.category}</td>
-                              <td><strong>{donation.remainingBoxes}</strong></td>
+                              <td>
+                                <strong>{donation.remainingBoxes}</strong>
+                                <span className="stock-bar-track" aria-hidden="true"><motion.i className="stock-bar-fill" style={{ transformOrigin: "left" }} animate={{ scaleX: stockRatio }} transition={motionReduced ? { duration: 0 } : { type: "spring", stiffness: 220, damping: 30 }} /></span>
+                              </td>
                               <td><span className={`expiry-pill ${expTone}`}>{exp === "EXPIRING_SOON" ? "EXPIRING SOON" : exp} · {donation.remainingLabel || "Active"}</span></td>
-                              <td><Button tone="outline" disabled={!canClaim || isExpired || Number(donation.remainingBoxes) < 5} title={isExpired ? "Expired batch — cannot be claimed" : ""} onClick={() => claimFood(donation.id)}>{isExpired ? "Expired" : "Claim 5"}</Button></td>
+                              <td><Button tone="outline" disabled={!canClaim || isExpired || Number(donation.remainingBoxes) < 5 || busy[`claim:${donation.id}`]} title={isExpired ? "Expired batch — cannot be claimed" : ""} onClick={() => runBusy(`claim:${donation.id}`, () => claimFood(donation.id))}>{busy[`claim:${donation.id}`] ? <><span className="btn-spinner" aria-hidden="true" />Claiming…</> : isExpired ? "Expired" : "Claim 5"}</Button></td>
                             </tr>
                           );
-                        })}{!donations.length && <TableMessage columns={6}>No supplies have been recorded yet.</TableMessage>}</tbody>
+                        })}
+                          {!loading && !donations.length && <TableMessage columns={6}>No supplies have been recorded yet.</TableMessage>}
+                        </tbody>
                       </table></div>
                       {!canClaim && <Message tone="warning">Sign in as a coordinator or admin to claim supplies. Stock is checked atomically by the server.</Message>}
                     </Card>
@@ -1589,12 +1867,20 @@ export default function App() {
                 </div>
               )}
 
+              {page === "homehelp" && (
+                <HomeHelpPage api={api} auth={auth} lang={lang} notify={notify} loadAll={loadAll} />
+              )}
+
+              {page === "provider" && (
+                <ProviderPortalPage api={api} auth={auth} hasPermission={hasPermission} notify={notify} loadAll={loadAll} />
+              )}
+
               {page === "guide" && (
                 <div className="page-content">
                   <PageHeading eyebrow="HELP & GUIDANCE" title="A clear guide for every role." description="Choose the task you want. Community members can request help without signing in." image={guideIllustration} />
                   <div className="content-grid guide-grid">
                     <Card><p className="eyebrow">START HERE</p><h2>What would you like to do?</h2><GuideAccordion reduceMotion={reduceMotion} /></Card>
-                    <Card className="demo-script"><p className="eyebrow">FOR YOUR EXHIBITION</p><h2>Three-minute demo</h2><ol className="numbered-list"><li><strong>Explain the problem.</strong> Show how scattered reports can cause duplicate dispatches.</li><li><strong>Submit a request.</strong> Point out its score reasons and tracking ticket.</li><li><strong>Show the live desk.</strong> Sign in as <code>coord</code>, then run the crisis surge.</li><li><strong>Recommend and assign.</strong> Explain how the match fits the request.</li><li><strong>Verify the logbook.</strong> Finish by showing the tamper-evident audit chain.</li></ol><p className="muted small">This is a local demonstration; it does not contact emergency services.</p></Card>
+                    <Card className="demo-script"><p className="eyebrow">QUICK WALKTHROUGH</p><h2>Three-minute walkthrough</h2><ol className="numbered-list"><li><strong>Explain the problem.</strong> Show how scattered reports can cause duplicate dispatches.</li><li><strong>Submit a request.</strong> Point out its score reasons and tracking ticket.</li><li><strong>Show the live desk.</strong> Sign in as <code>coord</code>, then run the crisis surge drill.</li><li><strong>Recommend and assign.</strong> Explain how the match fits the request.</li><li><strong>Verify the logbook.</strong> Finish by showing the tamper-evident audit chain.</li></ol><p className="muted small">This runs against your local coordination desk.</p></Card>
                   </div>
                   <div className="feature-grid guide-feature-grid">
                     <Card><span className="feature-number">01</span><h3>Offline-ready</h3><p>Requests keep their UUID in the browser outbox until a sync can be made.</p></Card>
@@ -1606,22 +1892,49 @@ export default function App() {
 
               {page === "account" && (
                 <div className="page-content">
-                  <PageHeading eyebrow="TEAM ACCOUNT" title="Sign in if you are on the response team." description="Community members can request help without signing in. Staff accounts unlock authorized tools." image={accountIllustration} />
+                  <PageHeading eyebrow="RAHATRELAY IDENTITY" title="Sign in or create your account." description="Residents and volunteers can register instantly and are greeted by name in English or Urdu. Staff accounts unlock authorized tools." image={accountIllustration} />
                   <div className="content-grid two-col">
-                    <Card>
-                      <div className="card-heading"><div><p className="eyebrow">AUTHORIZED TEAM MEMBERS</p><h2>Sign in</h2></div><Badge tone={isSignedIn ? "green" : "muted"}>{isSignedIn ? auth.role : "GUEST"}</Badge></div>
-                      <form className="form-grid" onSubmit={submitLogin}>
-                        <label className="field field-wide"><span>Username</span><input autoComplete="username" required value={loginForm.username} placeholder="e.g. coord" onChange={(event) => setLoginForm({ ...loginForm, username: event.target.value })} /></label>
-                        <label className="field field-wide"><span>Password</span><input type="password" autoComplete="current-password" required value={loginForm.password} placeholder="Enter password" onChange={(event) => setLoginForm({ ...loginForm, password: event.target.value })} /></label>
-                        <div className="field-wide button-row"><Button type="submit">Sign in</Button><Button type="button" tone="outline" onClick={logout}>Sign out</Button></div>
-                        <div className="field-wide"><Message tone={loginNotice?.tone}>{loginNotice?.text}</Message></div>
-                      </form>
-                      <div className="demo-credentials"><strong>Local demo accounts</strong><span><code>admin</code> / <code>admin123</code></span><span><code>coord</code> / <code>coord123</code></span><span><code>volunteer</code> / <code>vol123</code></span></div>
+                    <Card className="rr-auth-shell">
+                      <div className="card-heading"><div><p className="eyebrow">YOUR RELIEF &amp; HOME-HELP ACCOUNT</p><h2>Welcome to RahatRelay</h2></div><Badge tone={isSignedIn ? "green" : "muted"}>{isSignedIn ? auth.role : "GUEST"}</Badge></div>
+                      <div className="rr-auth-tabs" role="tablist" aria-label="Account access">
+                        <button type="button" role="tab" aria-selected={authTab === "signin"} className={`rr-auth-tab ${authTab === "signin" ? "active" : ""}`} onClick={() => setAuthTab("signin")}>Sign In</button>
+                        <button type="button" role="tab" aria-selected={authTab === "register"} className={`rr-auth-tab ${authTab === "register" ? "active" : ""}`} onClick={() => setAuthTab("register")}>Create Account</button>
+                      </div>
+                      {welcome && (
+                        <div className="rr-welcome-banner" role="status" aria-live="polite">
+                          <span className="rr-welcome-glyph">✦</span>
+                          <div><strong dir={lang === "ur" ? "rtl" : "ltr"}>{lang === "ur" ? welcome.urduGreeting || welcome.greeting : welcome.greeting}</strong><p dir={lang === "ur" ? "rtl" : "ltr"}>{lang === "ur" ? welcome.urduSubtitle || welcome.subtitle : welcome.subtitle}</p></div>
+                        </div>
+                      )}
+                      {authTab === "signin" ? (
+                        <form className="form-grid rr-auth-form" onSubmit={submitLogin} noValidate>
+                          <label className="field field-wide"><span>Username</span><input autoComplete="username" value={loginForm.username} placeholder="e.g. coord" onChange={(event) => setLoginForm({ ...loginForm, username: event.target.value })} /></label>
+                          <label className="field field-wide"><span>Password</span><span className="rr-pass-wrap"><input type={showLoginPass ? "text" : "password"} autoComplete="current-password" value={loginForm.password} placeholder="Enter password" onChange={(event) => setLoginForm({ ...loginForm, password: event.target.value })} /><button type="button" className="rr-pass-toggle" aria-label={showLoginPass ? "Hide password" : "Show password"} onClick={() => setShowLoginPass((v) => !v)}>{showLoginPass ? "🙈" : "👁"}</button></span></label>
+                          <div className="field-wide button-row"><Button type="submit">Sign in</Button><Button type="button" tone="outline" onClick={logout}>Sign out</Button></div>
+                          <div className="field-wide"><Message tone={loginNotice?.tone}>{loginNotice?.text}</Message></div>
+                        </form>
+                      ) : (
+                        <form className="form-grid rr-auth-form" onSubmit={submitRegister} noValidate>
+                          <label className="field field-wide"><span>Full name <b>*</b></span><input autoComplete="name" value={regForm.fullName} placeholder="e.g. Ayesha Khan" maxLength={80} onChange={(event) => setRegForm({ ...regForm, fullName: event.target.value })} />{regErrors.fullName && <small className="rr-field-error">{regErrors.fullName}</small>}</label>
+                          <div className="field field-wide rr-reg-split">
+                            <label className="field"><span>Username <b>*</b></span><input autoComplete="username" value={regForm.username} placeholder="3–32 letters/digits" maxLength={32} onChange={(event) => setRegForm({ ...regForm, username: event.target.value })} />{regErrors.username && <small className="rr-field-error">{regErrors.username}</small>}</label>
+                            <label className="field"><span>Phone <small>(optional)</small></span><input autoComplete="tel" value={regForm.phone} placeholder="+923001234567" maxLength={20} onChange={(event) => setRegForm({ ...regForm, phone: event.target.value })} />{regErrors.phone && <small className="rr-field-error">{regErrors.phone}</small>}</label>
+                          </div>
+                          <div className="field field-wide rr-reg-split">
+                            <label className="field"><span>Password <b>*</b></span><span className="rr-pass-wrap"><input type={showRegPass ? "text" : "password"} autoComplete="new-password" value={regForm.password} placeholder="At least 8 characters" onChange={(event) => setRegForm({ ...regForm, password: event.target.value })} /><button type="button" className="rr-pass-toggle" aria-label={showRegPass ? "Hide password" : "Show password"} onClick={() => setShowRegPass((v) => !v)}>{showRegPass ? "🙈" : "👁"}</button></span>{regErrors.password && <small className="rr-field-error">{regErrors.password}</small>}</label>
+                            <label className="field"><span>Confirm password <b>*</b></span><input type="password" autoComplete="new-password" value={regForm.confirm} placeholder="Repeat password" onChange={(event) => setRegForm({ ...regForm, confirm: event.target.value })} />{regErrors.confirm && <small className="rr-field-error">{regErrors.confirm}</small>}</label>
+                          </div>
+                          <label className="field field-wide"><span>Account type</span><select value={regForm.role} onChange={(event) => setRegForm({ ...regForm, role: event.target.value })}><option value="RESIDENT">Resident — request flood &amp; home help</option><option value="VOLUNTEER">Volunteer — join community response</option></select><small>Coordinator and Admin accounts are assigned by an administrator only.</small></label>
+                          <div className="field-wide"><Button type="submit">Create account</Button></div>
+                          <div className="field-wide"><Message tone={regNotice?.tone}>{regNotice?.text}</Message></div>
+                        </form>
+                      )}
+                      <div className="demo-credentials"><strong>Starter accounts</strong><span><code>admin</code> / <code>admin123</code></span><span><code>coord</code> / <code>coord123</code></span><span><code>volunteer</code> / <code>vol123</code></span></div>
                     </Card>
                     <Card>
-                      <p className="eyebrow">CURRENT SESSION</p><h2>{isSignedIn ? `Welcome, ${auth.username}` : "You are browsing as a guest."}</h2>
+                      <p className="eyebrow">CURRENT SESSION</p><h2>{isSignedIn ? `Welcome, ${auth.displayName || auth.username}` : "You are browsing as a guest."}</h2>
                       <div className="session-facts"><div><span>Status</span><strong>{isSignedIn ? "Signed in" : "Not signed in"}</strong></div><div><span>Role</span><strong>{auth.role || "—"}</strong></div><div><span>Permissions</span><strong>{auth.permissions.length ? auth.permissions.join(", ") : "Submit requests, view public dashboard"}</strong></div></div>
-                      <div className="role-explainer"><h3>Access depends on your role</h3><p><strong>Guest</strong> can submit and track a request.</p><p><strong>Coordinator</strong> can assign resources and claim supplies.</p><p><strong>Admin</strong> can run the demo and use protected audit tools.</p><p>Permissions are verified server-side at the API boundary for every protected action.</p></div>
+                      <div className="role-explainer"><h3>Access depends on your role</h3><p><strong>Guest</strong> can submit and track a request.</p><p><strong>Coordinator</strong> can assign resources and claim supplies.</p><p><strong>Admin</strong> can run crisis drills and use protected audit tools.</p><p>Permissions are verified server-side at the API boundary for every protected action.</p></div>
                     </Card>
                   </div>
 
@@ -1659,13 +1972,51 @@ export default function App() {
               {page === "logbook" && (
                 <div className="page-content">
                   <PageHeading eyebrow="TEAM ACTIVITY" title="A clear record of what happened." description="Review response actions and verify that the audit chain is intact." image={auditIllustration}>
-                    <div className="button-row heading-actions"><Button tone="outline" onClick={() => loadAll().catch(() => {})}>Refresh log</Button><Button disabled={!canVerify} onClick={verifyLedger}>Verify ledger integrity</Button></div>
+                    <div className="button-row heading-actions">
+                      <ChamferButton variant="ghost" size="sm" reduceMotion={motionReduced} onClick={() => loadAll().catch(() => {})}>Refresh log</ChamferButton>
+                      <ChamferButton variant="primary" size="sm" reduceMotion={motionReduced} disabled={!canVerify} onClick={verifyLedger}>Verify ledger integrity</ChamferButton>
+                    </div>
                   </PageHeading>
                   {auditCheck && <div className={`verification-banner ${auditCheck.state}`} role="status" aria-live="polite"><span>{auditCheck.state === "valid" ? "✓" : auditCheck.state === "checking" ? "…" : "!"}</span><div><strong>{auditCheck.state === "valid" ? "Ledger verified" : auditCheck.state === "checking" ? "Verifying ledger" : "Verification needs attention"}</strong><p>{auditCheck.message}</p></div></div>}
                   {!canVerify && <Message tone="warning">Sign in with audit verification permission to run the full-chain check.</Message>}
                   <Card>
-                    <div className="card-heading"><div><p className="eyebrow">TAMPER-EVIDENT ACTIVITY</p><h2>Activity record</h2></div><Badge tone="navy">{audit.length} entries</Badge></div>
-                    <div className="table-scroll"><table><thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Details</th></tr></thead><tbody>{audit.slice(0, 50).map((entry) => <tr key={entry.id}><td className="mono">{timeLabel(entry.at)}</td><td>{entry.actor}</td><td><strong>{entry.action}</strong></td><td>{entry.details || "—"}</td></tr>)}{!audit.length && <TableMessage columns={4}>No audit events have been recorded yet.</TableMessage>}</tbody></table></div>
+                    <div className="card-heading"><div><p className="eyebrow">TAMPER-EVIDENT ACTIVITY</p><h2>Activity record</h2></div><SignalPill tone="navy">{audit.length} entries</SignalPill></div>
+                    <div className="audit-velocity-row">
+                      <AuditVelocitySparkline audit={audit} reduceMotion={motionReduced} />
+                    </div>
+                    <div className="table-scroll"><table><thead><tr><th aria-label="Integrity" /><th>Time</th><th>Actor</th><th>Action</th><th>Details</th></tr></thead>
+                      <tbody>
+                        {loading && !audit.length && <SkeletonRow columns={5} rows={6} />}
+                        {audit.slice(0, 50).map((entry, index) => {
+                          const verified = ledgerSweep?.state === "valid";
+                          const broken = ledgerSweep?.state === "invalid" && ledgerSweep.brokenAtId === entry.id;
+                          return (
+                            <tr
+                              key={`${entry.id}-${ledgerSweep?.startedAt || 0}`}
+                              className={`audit-row ${verified ? "row-verified" : ""} ${broken ? "row-broken" : ""}`.trim()}
+                            >
+                              <td className="audit-scan-cell"><span className="audit-scan-dot" style={{ animationDelay: motionReduced ? "0ms" : `${Math.min(index, 50) * 55}ms` }} /></td>
+                              <td className="mono">{timeLabel(entry.at)}</td>
+                              <td>{entry.actor}</td>
+                              <td><strong>{entry.action}</strong></td>
+                              <td>{entry.details || "—"}</td>
+                            </tr>
+                          );
+                        })}
+                        {!loading && !audit.length && <TableMessage columns={5}>No audit events have been recorded yet.</TableMessage>}
+                      </tbody></table></div>
+                    {ledgerSweep?.state === "valid" && (
+                      <motion.div
+                        key={ledgerSweep.startedAt}
+                        className="ledger-seal"
+                        role="status"
+                        initial={motionReduced ? { opacity: 1 } : { opacity: 0, scale: 1.6, rotate: -16 }}
+                        animate={{ opacity: 1, scale: 1, rotate: -8 }}
+                        transition={motionReduced ? { duration: 0 } : { type: "spring", stiffness: 300, damping: 18, delay: Math.min(audit.length, 50) * 0.055 }}
+                      >
+                        <span className="ledger-seal-ring" aria-hidden="true" />SHA-256 Verified ✓
+                      </motion.div>
+                    )}
                   </Card>
                 </div>
               )}
@@ -1685,14 +2036,14 @@ export default function App() {
                       <div className="component-demo"><div className="button-row"><Button reduceMotion={reduceMotion}>Coral action</Button><Button tone="outline" reduceMotion={reduceMotion}>Glass outline</Button><Button tone="text" reduceMotion={reduceMotion}>Quiet action</Button></div><div className="button-row"><StatusBadge status="PENDING" /><StatusBadge status="ASSIGNED" /><StatusBadge status="COMPLETED" /></div><div className="mini-waybill"><span>WAYBILL · RR-1024</span><strong>Sector A · Medical · 6 people</strong></div></div>
                     </Card>
                   </div>
-                  <Card className="palette-card"><div><p className="eyebrow">COLOR TOKENS</p><h2>Navy · cream · coral</h2></div><div className="palette-swatches"><div><i className="swatch navy" /><span>Navy<code>#14213D</code></span></div><div><i className="swatch cream" /><span>Cream<code>#F4EDE0</code></span></div><div><i className="swatch coral" /><span>Coral<code>#FF6B5B</code></span></div></div><div className="button-row"><Button tone="outline" aria-pressed={reduceMotion} onClick={() => setReduceMotion((value) => !value)}>{reduceMotion ? "Enable animations" : "Reduce animations"}</Button></div></Card>
+                  <Card className="palette-card"><div><p className="eyebrow">COLOR TOKENS</p><h2>Navy · sand · coral</h2></div><div className="palette-swatches"><div><i className="swatch navy" /><span>Navy<code>#061124</code></span></div><div><i className="swatch cream" /><span>Sand<code>#EAD6B7</code></span></div><div><i className="swatch coral" /><span>Coral<code>#FF7A68</code></span></div></div><div className="button-row"><Button tone="outline" aria-pressed={reduceMotion} onClick={() => setReduceMotion((value) => !value)}>{reduceMotion ? "Enable animations" : "Reduce animations"}</Button></div></Card>
                 </div>
               )}
             </motion.div>
           </AnimatePresence>
         </main>
 
-        <footer className="app-footer"><span><strong>RahatRelay</strong> · Local flood-help coordination demo</span><span>Demo only · No real emergency response</span></footer>
+        <footer className="app-footer"><span><strong>RahatRelay</strong> · Local flood-help &amp; home-service coordination</span><span>Community-run · Verify before dispatch</span></footer>
       </div>
 
       {printModal && (
@@ -1711,7 +2062,7 @@ export default function App() {
                   <div>
                     <p className="sitrep-kicker">RAHATRELAY EMERGENCY OPERATIONS SITREP</p>
                     <h2>Flood Response Situation Report</h2>
-                    <p className="sitrep-meta">Generated: {new Date(printModal.generatedAt).toLocaleString()} · Org: Demo Org / Demo District · Prepared by: <strong>{auth.username} ({auth.role})</strong></p>
+                    <p className="sitrep-meta">Generated: {new Date(printModal.generatedAt).toLocaleString()} · Org: RahatRelay Community Response Desk · Prepared by: <strong>{auth.username} ({auth.role})</strong></p>
                   </div>
                   <div className="sitrep-flood-badge">Flood Alert: <strong>{currentSeverity.label}</strong></div>
                 </header>
@@ -1785,9 +2136,13 @@ export default function App() {
         </div>
       )}
 
-      <div className="toast-stack" aria-live="polite" aria-atomic="true">
-        <AnimatePresence>{toasts.map((toast) => <motion.div key={toast.id} className={`toast toast-${toast.tone}`} initial={reduceMotion ? false : { opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 20 }} transition={{ duration: reduceMotion ? 0 : 0.18 }}>{toast.message}</motion.div>)}</AnimatePresence>
-      </div>
+      <AiDrawers open={drawer} onClose={() => setDrawer(null)} api={api} auth={auth}
+        lang={lang} notify={notify} loadAll={loadAll} reduceMotion={reduceMotion} />
+
+      <ToastRail toasts={toasts} onDismiss={dismissToastById} onAction={handleToastAction} reduceMotion={motionReduced} />
+
+      <CommandPalette open={commandOpen} items={paletteItems} onClose={() => setCommandOpen(false)} onSelect={handlePaletteSelect} reduceMotion={motionReduced} />
     </div>
+    </MotionConfig>
   );
 }

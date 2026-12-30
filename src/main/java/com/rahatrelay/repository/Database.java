@@ -21,8 +21,15 @@ public class Database {
         try {
             Connection c = DriverManager.getConnection(url);
             try (Statement st = c.createStatement()) {
+                // WAL lets readers run while a single writer works (persisted in the file);
+                // the remaining pragmas are cheap per-connection tuning for throughput.
+                st.execute("PRAGMA journal_mode = WAL");
+                st.execute("PRAGMA synchronous = NORMAL");
                 st.execute("PRAGMA foreign_keys = ON");
-                st.execute("PRAGMA busy_timeout = 3000");
+                st.execute("PRAGMA busy_timeout = 5000");
+                st.execute("PRAGMA temp_store = MEMORY");
+                st.execute("PRAGMA cache_size = -16000");
+                st.execute("PRAGMA mmap_size = 134217728");
             }
             return c;
         } catch (SQLException e) {
@@ -42,6 +49,8 @@ public class Database {
             applyMigration(c, 2, this::migrateIdentityAndTenancy);
             applyMigration(c, 3, this::migrateAuditHashChain);
             applyMigration(c, 4, this::migrateRequestTriage);
+            applyMigration(c, 5, this::migrateHomeServices);
+            applyMigration(c, 6, this::addPerformanceIndexes);
             c.commit();
         } catch (SQLException e) {
             throw new StorageException("Could not initialize database", e);
@@ -136,9 +145,9 @@ public class Database {
         }
 
         insertIfMissing(c, "INSERT OR IGNORE INTO organizations(id,name,created_at) VALUES(?,?,?)",
-                "demo-org", "RahatRelay Demo", java.time.Instant.now().toString());
+                "demo-org", "RahatRelay", java.time.Instant.now().toString());
         insertIfMissing(c, "INSERT OR IGNORE INTO districts(id,organization_id,name) VALUES(?,?,?)",
-                "demo-district", "demo-org", "Demo District");
+                "demo-district", "demo-org", "Central District");
 
         ensureColumn(c, "users", "status", "TEXT NOT NULL DEFAULT 'ACTIVE'");
         ensureColumn(c, "users", "organization_id", "TEXT NOT NULL DEFAULT 'demo-org'");
@@ -200,6 +209,62 @@ public class Database {
         ensureColumn(c, "requests", "priority_score", "INTEGER NOT NULL DEFAULT 0");
         ensureColumn(c, "requests", "score_breakdown", "TEXT NOT NULL DEFAULT ''");
         ensureColumn(c, "requests", "source", "TEXT NOT NULL DEFAULT 'WEB'");
+    }
+
+    private void migrateHomeServices(Connection c) throws SQLException {
+        try (Statement st = c.createStatement()) {
+            st.executeUpdate("CREATE TABLE IF NOT EXISTS service_listings (" +
+                    "id TEXT PRIMARY KEY," +
+                    "provider_username TEXT NOT NULL REFERENCES users(username)," +
+                    "provider_name TEXT NOT NULL," +
+                    "category TEXT NOT NULL," +
+                    "title TEXT NOT NULL," +
+                    "description TEXT NOT NULL," +
+                    "area TEXT NOT NULL," +
+                    "phone TEXT NOT NULL," +
+                    "pkr_min INTEGER NOT NULL," +
+                    "pkr_max INTEGER NOT NULL," +
+                    "status TEXT NOT NULL DEFAULT 'PENDING'," +
+                    "created_at TEXT NOT NULL," +
+                    "organization_id TEXT NOT NULL DEFAULT 'demo-org'," +
+                    "district_id TEXT NOT NULL DEFAULT 'demo-district')");
+            st.executeUpdate("CREATE TABLE IF NOT EXISTS home_service_requests (" +
+                    "id TEXT PRIMARY KEY," +
+                    "listing_id TEXT NOT NULL REFERENCES service_listings(id)," +
+                    "category TEXT NOT NULL," +
+                    "issue TEXT NOT NULL," +
+                    "customer_username TEXT," +
+                    "customer_name TEXT NOT NULL," +
+                    "customer_phone TEXT NOT NULL DEFAULT ''," +
+                    "address TEXT NOT NULL," +
+                    "preferred_time TEXT NOT NULL DEFAULT ''," +
+                    "estimated_pkr_min INTEGER NOT NULL," +
+                    "estimated_pkr_max INTEGER NOT NULL," +
+                    "status TEXT NOT NULL DEFAULT 'REQUESTED'," +
+                    "provider_username TEXT NOT NULL," +
+                    "created_at TEXT NOT NULL," +
+                    "accepted_at TEXT," +
+                    "completed_at TEXT," +
+                    "organization_id TEXT NOT NULL DEFAULT 'demo-org'," +
+                    "district_id TEXT NOT NULL DEFAULT 'demo-district')");
+            st.executeUpdate("CREATE INDEX IF NOT EXISTS listings_status_cat_idx ON service_listings(status,category)");
+            st.executeUpdate("CREATE INDEX IF NOT EXISTS listings_provider_idx ON service_listings(provider_username)");
+            st.executeUpdate("CREATE INDEX IF NOT EXISTS home_reqs_listing_status_idx ON home_service_requests(listing_id,status)");
+            st.executeUpdate("CREATE INDEX IF NOT EXISTS home_reqs_customer_idx ON home_service_requests(customer_username)");
+        }
+    }
+
+    /** Additive indexes for the hot read paths (queue, expiry sweeps, session lookup). */
+    private void addPerformanceIndexes(Connection c) throws SQLException {
+        try (Statement st = c.createStatement()) {
+            st.executeUpdate("CREATE INDEX IF NOT EXISTS requests_status_created_idx ON requests(status, created_at)");
+            st.executeUpdate("CREATE INDEX IF NOT EXISTS requests_score_idx ON requests(priority_score)");
+            st.executeUpdate("CREATE INDEX IF NOT EXISTS resources_avail_area_idx ON resources(available, area)");
+            st.executeUpdate("CREATE INDEX IF NOT EXISTS donations_expires_idx ON donations(expires_at)");
+            st.executeUpdate("CREATE INDEX IF NOT EXISTS sessions_expires_idx ON sessions(expires_at)");
+            st.executeUpdate("CREATE INDEX IF NOT EXISTS otp_expires_idx ON otp_challenges(expires_at)");
+            st.executeUpdate("CREATE INDEX IF NOT EXISTS home_reqs_provider_status_idx ON home_service_requests(provider_username, status)");
+        }
     }
 
     private void applyMigration(Connection c, int version, Migration migration) throws SQLException {
