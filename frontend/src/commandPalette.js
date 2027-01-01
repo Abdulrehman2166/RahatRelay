@@ -11,7 +11,7 @@ function shortTicket(id) {
 // server-side RolePermissions policy so hidden RBAC actions are never offered.
 export const PALETTE_QUICK_ACTIONS = [
   { id: "rahat-ai", label: "Open Rahat AI", keywords: "assistant voice intake companion help", action: "rahat-ai" },
-  { id: "copilot", label: "Open Copilot", keywords: "coordinator desk grounded answers", action: "copilot" },
+  { id: "copilot", label: "Open Copilot", keywords: "coordinator desk grounded answers", action: "copilot", permission: "requests.assign" },
   { id: "verify-ledger", label: "Verify Ledger", keywords: "audit sha-256 integrity chain tamper", action: "verify-ledger", permission: "audit.verify" },
   { id: "crisis-surge", label: "Run Crisis Surge", keywords: "training load test drill simulator", action: "crisis-surge", permission: "demo.surge" }
 ];
@@ -27,16 +27,20 @@ export function buildPaletteItems({
   canViewPage = () => true,
   requests = [],
   permissions = [],
-  quickActions = PALETTE_QUICK_ACTIONS
+  quickActions = PALETTE_QUICK_ACTIONS,
+  labels = {}
 } = {}) {
   const items = [];
+  const navigateGroup = labels.navigate || "Navigate";
+  const ticketsGroup = labels.tickets || "Tickets";
+  const actionsGroup = labels.actionsGroup || "Actions";
 
   pageGroups.forEach((group) => {
     (group.pages || []).forEach(([key, label, number]) => {
       if (!canViewPage(key)) return;
       items.push({
         id: `page:${key}`,
-        group: "Navigate",
+        group: navigateGroup,
         label,
         hint: group.label,
         badge: number,
@@ -51,7 +55,7 @@ export function buildPaletteItems({
     if (!id) return;
     items.push({
       id: `ticket:${id}`,
-      group: "Tickets",
+      group: ticketsGroup,
       label: shortTicket(id),
       hint: `${request.area || "—"} · ${request.location || ""}`.trim(),
       keywords: `${id} ${request.area || ""} ${request.location || ""} ticket request`.toLowerCase(),
@@ -61,12 +65,13 @@ export function buildPaletteItems({
 
   quickActions.forEach((quickAction) => {
     if (quickAction.permission && !permissions.includes(quickAction.permission)) return;
+    const label = labels[quickAction.action] || quickAction.label;
     items.push({
       id: `action:${quickAction.id}`,
-      group: "Actions",
-      label: quickAction.label,
-      hint: "Quick action",
-      keywords: `${quickAction.keywords || ""} ${quickAction.label}`.toLowerCase(),
+      group: actionsGroup,
+      label,
+      hint: labels.hint || "Quick action",
+      keywords: `${quickAction.keywords || ""} ${quickAction.label} ${label}`.toLowerCase(),
       target: { type: "action", action: quickAction.action }
     });
   });

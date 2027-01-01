@@ -6,7 +6,9 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Badge, Button, Card, Message, PageHeading, SectionTitle, SkeletonCard } from "./components.jsx";
+import { Reveal, StaggerGroup, StaggerItem } from "./FuturisticUI.jsx";
 import { getUiText } from "./i18n.js";
+import { StepRailList } from "./PageScrollStory.jsx";
 import { PkrCostBar } from "./TelemetryCharts.jsx";
 import {
   LANG_OPTIONS,
@@ -296,6 +298,8 @@ export function GreetingBanner({ auth, lang, api, onAuthUpdated, onNavigate, not
   const displayName = auth.displayName || auth.username;
   const initials = displayName.split(/\s+/).slice(0, 2).map((w) => w[0] || "").join("").toUpperCase();
 
+  const g = getUiText(lang).greeting;
+
   async function saveName(event) {
     event.preventDefault();
     setSaving(true);
@@ -303,32 +307,32 @@ export function GreetingBanner({ auth, lang, api, onAuthUpdated, onNavigate, not
       const out = await api("/api/profile/name", { method: "POST", body: JSON.stringify({ displayName: name }) });
       onAuthUpdated(out);
       setEditing(false);
-      notify(out.greeting + " — profile name updated.");
+      notify(`${out.greeting || ""} — ${g.nameUpdated}`);
     } catch (err) {
-      notify(err.message || "Could not update name.", "error");
+      notify(err.message || g.nameError, "error");
     } finally {
       setSaving(false);
     }
   }
 
   return (
-    <section className="rr-greeting-banner" aria-label="Personal greeting">
+    <section className="rr-greeting-banner" aria-label="Personal greeting" dir={getUiText(lang).dir}>
       <div className="rr-greeting-avatar">{initials || "RR"}</div>
       <div className="rr-greeting-copy">
-        <h2>{title || `Assalam-o-Alaikum, ${displayName}!`}</h2>
+        <h2>{title || (lang === "ur" ? `السلام علیکم ${displayName}!` : `Assalam-o-Alaikum, ${displayName}!`)}</h2>
         <p>{subtitle}</p>
         <div className="rr-greeting-actions">
-          <Button tone="primary" reduceMotion onClick={() => onNavigate("ai")}>Ask Rahat AI</Button>
-          <Button tone="outline" reduceMotion onClick={() => onNavigate("homehelp")}>Open Home Help</Button>
-          <Button tone="ghost" reduceMotion onClick={() => speak(`${title || ""} ${subtitle || ""}`, lang === "ur" ? "ur" : "auto")}>Listen (TTS)</Button>
-          <Button tone="text" reduceMotion onClick={() => { setName(displayName); setEditing((v) => !v); }}>Edit my name</Button>
+          <Button tone="primary" reduceMotion onClick={() => onNavigate("ai")}>{g.askAi}</Button>
+          <Button tone="outline" reduceMotion onClick={() => onNavigate("homehelp")}>{g.openHomeHelp}</Button>
+          <Button tone="ghost" reduceMotion onClick={() => speak(`${title || ""} ${subtitle || ""}`, lang === "ur" ? "ur" : "auto")}>{g.listen}</Button>
+          <Button tone="text" reduceMotion onClick={() => { setName(displayName); setEditing((v) => !v); }}>{g.editName}</Button>
         </div>
         {editing && (
           <form className="rr-inline-name" onSubmit={saveName}>
-            <label htmlFor="rrDisplayName">Your display name</label>
+            <label htmlFor="rrDisplayName">{g.displayNameLabel}</label>
             <input id="rrDisplayName" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} required />
-            <Button type="submit" tone="primary" reduceMotion disabled={saving}>Save</Button>
-            <Button type="button" tone="text" reduceMotion onClick={() => setEditing(false)}>Cancel</Button>
+            <Button type="submit" tone="primary" reduceMotion disabled={saving}>{g.save}</Button>
+            <Button type="button" tone="text" reduceMotion onClick={() => setEditing(false)}>{g.cancel}</Button>
           </form>
         )}
       </div>
@@ -521,41 +525,47 @@ export function HomeHelpPage({ api, auth, lang, notify, loadAll }) {
 
           {advice && (
             <div className="rr-advice">
-              <div className={`rr-safety ${dangerous ? "danger" : "safe"}`} role="alert">
-                <strong>{dangerous ? "⚠ STOP — Call a qualified professional / emergency service" : "✓ Safe DIY plan — proceed carefully"}</strong>
-                <p>{dangerous ? (advice.warning) : advice.warning}</p>
-              </div>
-              <div className="rr-advice-head">
-                <div>
-                  <p className="eyebrow">{advice.category} · {advice.topic} · {advice.language}</p>
-                  <h3>{advice.title}</h3>
-                  <p>{advice.diagnosis}</p>
-                  <div className="rr-actions">
-                    <Button type="button" tone="outline" reduceMotion
-                      onClick={() => speak(`${advice.title}. ${advice.warning || ""}. ${(advice.steps || []).slice(0, 3).map((s) => s.text).join(". ")}`, advice.language || (lang === "ur" ? "ur" : "en"))}>
-                      🔊 {ui.drawers.replay} ({lang === "ur" ? "آواز" : "TTS"})
-                    </Button>
+              <Reveal>
+                <div className={`rr-safety ${dangerous ? "danger" : "safe"}`} role="alert">
+                  <strong>{dangerous ? "⚠ STOP — Call a qualified professional / emergency service" : "✓ Safe DIY plan — proceed carefully"}</strong>
+                  <p>{dangerous ? (advice.warning) : advice.warning}</p>
+                </div>
+              </Reveal>
+              <Reveal delay={0.04}>
+                <div className="rr-advice-head">
+                  <div>
+                    <p className="eyebrow">{advice.category} · {advice.topic} · {advice.language}</p>
+                    <h3>{advice.title}</h3>
+                    <p>{advice.diagnosis}</p>
+                    <div className="rr-actions">
+                      <Button type="button" tone="outline" reduceMotion
+                        onClick={() => speak(`${advice.title}. ${advice.warning || ""}. ${(advice.steps || []).slice(0, 3).map((s) => s.text).join(". ")}`, advice.language || (lang === "ur" ? "ur" : "en"))}>
+                        🔊 {ui.drawers.replay} ({lang === "ur" ? "آواز" : "TTS"})
+                      </Button>
+                    </div>
+                  </div>
+                  <div className="rr-estimate">
+                    <span>Estimated total</span>
+                    <strong>{dangerous ? "Professional quote" : `${money(est.totalMin)} – ${money(est.totalMax)}`}</strong>
+                    <small>{dangerous ? "Safety first — do not attempt repair"
+                      : `Parts ${money(est.partsMin)}–${money(est.partsMax)} + labour ${money(est.laborMin)}–${money(est.laborMax)}`}</small>
                   </div>
                 </div>
-                <div className="rr-estimate">
-                  <span>Estimated total</span>
-                  <strong>{dangerous ? "Professional quote" : `${money(est.totalMin)} – ${money(est.totalMax)}`}</strong>
-                  <small>{dangerous ? "Safety first — do not attempt repair"
-                    : `Parts ${money(est.partsMin)}–${money(est.partsMax)} + labour ${money(est.laborMin)}–${money(est.laborMax)}`}</small>
-                </div>
-              </div>
+              </Reveal>
               {!dangerous && (
-                <PkrCostBar
-                  parts={est.partsMin || 0}
-                  labour={est.laborMin || 0}
-                  buffer={Math.max(0, (est.totalMin || 0) - (est.partsMin || 0) - (est.laborMin || 0))}
-                  reduceMotion={prefersReducedMotion()}
-                />
+                <Reveal delay={0.08}>
+                  <PkrCostBar
+                    parts={est.partsMin || 0}
+                    labour={est.laborMin || 0}
+                    buffer={Math.max(0, (est.totalMin || 0) - (est.partsMin || 0) - (est.laborMin || 0))}
+                    reduceMotion={prefersReducedMotion()}
+                  />
+                </Reveal>
               )}
               <div className="rr-advice-cols">
                 <div>
                   <h4>Solution plan ({advice.steps.length} steps)</h4>
-                  <ol>{advice.steps.map((s, i) => <li key={i}>{s.text}</li>)}</ol>
+                  <StepRailList steps={advice.steps} reduceMotion={prefersReducedMotion()} />
                   <h4>Prevention</h4>
                   <p>{advice.prevention}</p>
                 </div>
@@ -572,7 +582,13 @@ export function HomeHelpPage({ api, auth, lang, notify, loadAll }) {
               </div>
               <h4>Approved local providers for {advice.category}</h4>
               {advice.listings.length
-                ? <div className="rr-brands">{advice.listings.map((l) => <ProviderCard key={l.id} listing={l} onBook={chooseProvider} />)}</div>
+                ? (
+                  <StaggerGroup className="rr-brands" amount="some">
+                    {advice.listings.map((l) => (
+                      <StaggerItem key={l.id} className="rr-brand-cell"><ProviderCard listing={l} onBook={chooseProvider} /></StaggerItem>
+                    ))}
+                  </StaggerGroup>
+                )
                 : <p className="rr-muted">No approved provider in this category yet. An administrator can approve listings in the Provider Portal.</p>}
             </div>
           )}

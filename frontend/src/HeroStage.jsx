@@ -296,25 +296,23 @@ function HowItWorks({ rm, lang = "en" }) {
   const ref = useRef(null);
   const { scrollYProgress } = useScroll({ target: ref, offset: ["start end", "end start"] });
   const t = getUiText(lang);
-  const steps = lang === "ur"
-    ? t.home.cards.slice(0, 3).map((c, idx) => ({
-        num: `0${idx + 1}`,
-        icon: HOW_STEPS[idx].icon,
-        title: c.title,
-        desc: c.desc,
-        color: HOW_STEPS[idx].color
-      }))
-    : HOW_STEPS;
+  const steps = t.home.cards.slice(0, 3).map((c, idx) => ({
+    num: `0${idx + 1}`,
+    icon: HOW_STEPS[idx].icon,
+    title: c.title,
+    desc: c.desc,
+    color: HOW_STEPS[idx].color
+  }));
   return (
     <div ref={ref} className="hs-how-section">
       <motion.p className="eyebrow" style={{ textAlign: "center", marginBottom: 10 }}
         initial={{ opacity: 0 }} whileInView={{ opacity: 1 }} viewport={{ once: true }}>
-        {lang === "ur" ? "استعمال کا آسان طریقہ" : "HOW IT WORKS"}
+        {t.home.howEyebrow}
       </motion.p>
       <motion.h2 className="hs-section-h2"
         initial={{ opacity: 0, y: 20 }} whileInView={{ opacity: 1, y: 0 }}
         viewport={{ once: true }} transition={{ duration: 0.5 }}>
-        {lang === "ur" ? "تین آسان مراحل میں فوری مدد" : "Three steps to get help"}
+        {t.home.howTitle}
       </motion.h2>
       <div className="hs-how-grid">
         {steps.map((step, i) => (
@@ -330,7 +328,7 @@ function KpiBar({ pending, assigned, free, food, auditCount, rm, lang = "en" }) 
   const tk = getUiText(lang).home.kpis;
   const kpis = [
     { label: tk.requests,                                             val: pending + assigned, color: "#FF7A68" },
-    { label: lang === "ur" ? "تیار یونٹس" : "Active rescue units",    val: free,               color: "#EAD6B7" },
+    { label: tk.teams,                                              val: free,               color: "#EAD6B7" },
     { label: tk.food,                                                 val: food,               color: "#52c789" },
     { label: tk.audit,                                                val: auditCount,         color: "#7daeff" },
   ];

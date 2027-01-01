@@ -137,13 +137,47 @@ export const APP_I18N = {
     brandTag: "COMMUNITY & FLOOD RELIEF",
     brandFootnote: "LOCAL RESPONSE DESK",
     liveBadge: "Live",
+    sectors: {
+      "Sector A": "Sector A",
+      "Sector B": "Sector B",
+      "Sector C": "Sector C",
+      "Sector D": "Sector D"
+    },
+    severity: {
+      CALM: "Calm",
+      WATCH: "Watch",
+      WARNING: "Flood warning",
+      EMERGENCY: "Severe flooding"
+    },
     common: {
       retry: "Retry",
       refresh: "Refresh",
       close: "Close",
       cancel: "Cancel",
       optional: "Optional",
-      loading: "Loading…"
+      loading: "Loading…",
+      dispatchFailed: "Dispatch failed",
+      persistentDb: "Persistent DB active",
+      serverlessDb: "Vercel / Local API",
+      checkingChain: "Checking the complete activity chain…",
+      signInLedger: "Sign in with ledger verification permission.",
+      resetDefaultApi: "Use default /api",
+      backendUpdated: "Backend connection target updated.",
+      signedInAs: "Signed in as {name}.",
+      signInFailed: "Sign-in failed",
+      requestError: "Could not complete request",
+      skipLink: "Skip to main content",
+      connected: "Connected",
+      offline: "Offline",
+      applyEndpoint: "Apply endpoint",
+      externalJavaUrl: "Optional external Java server URL",
+      externalJavaHint: "Leave blank to use built-in /api + database",
+      externalJavaPlaceholder: "https://your-java-backend.onrender.com (leave blank for default)",
+      permanentDb: "Permanent database",
+      tempDbHint: "Temporary /tmp SQLite (add DATABASE_URL or TURSO_DATABASE_URL in Vercel for permanent storage)",
+      javaApiMode: "Java 21 HTTP Server",
+      vercelApiMode: "Vercel Serverless API",
+      floodAlert: "Flood Alert:"
     },
     topbar: { kicker: "COMMUNITY FLOOD RESPONSE" },
     nav: {
@@ -214,6 +248,32 @@ export const APP_I18N = {
         "Hotel & mart food tracking",
         "Verified public record"
       ],
+      howEyebrow: "HOW IT WORKS",
+      howTitle: "Three steps to get help",
+      behindEyebrow: "BEHIND THE SCENES",
+      archEyebrow: "SYSTEM ARCHITECTURE",
+      archOpen: "▲ Collapse layers",
+      archClosed: "▼ Click to see how RahatRelay is built",
+      flow: ["Scattered\nReports", "AI Priority\nTriage", "Safe\nDispatch", "Verified\nRecord"],
+      archLayers: [
+        "React 19 + Framer Motion UI",
+        "Java 21 / Serverless SSE Gateway",
+        "ReentrantLock Concurrency",
+        "SHA-256 Audit Hash Chain",
+        "SQLite / PostgreSQL Storage"
+      ],
+      heroChips: {
+        triage: "LIVE TRIAGE",
+        queue: "Requests in queue",
+        chain: "SHA-256 CHAIN",
+        records: "records",
+        offline: "OFFLINE READY",
+        sync: "SSE connected",
+        local: "Works without internet"
+      },
+      storyPovs: ["Resident POV", "Hotels & Marts + AI", "Coordinator POV", "Auditor POV", "Homeowner POV"],
+      chapterPrefix: "CHAPTER",
+      foodBoxesReady: "Food boxes ready",
       storyChapters: [
         { badge: "Step 01 · Citizen First", title: "Easy help in one minute.", body: "Families stranded by floodwater speak in Urdu or English — no complicated forms needed." },
         { badge: "Step 02 · Hotels & Marts", title: "Warm meals reach affected homes.", body: "Local hotels, bakeries, and supermarkets list fresh food & ration boxes before they spoil." },
@@ -250,11 +310,12 @@ export const APP_I18N = {
       title: "Donate food & items for flood-affected families.",
       desc: "Hotels, kitchens, bakeries, and supermarkets post fresh meals, water, and ration packs here so volunteers send them to the right flood sector before they spoil.",
       kpiAvailable: "Boxes ready to send",
+      kpiDispatched: "Boxes sent to families",
       kpiExpiringSoon: "Send urgently (expiring soon)",
       kpiPartners: "Active food batches",
       donateHeading: "Post food or items (Hotels, Marts & Volunteers)",
       donateSub: "Fresh cooked meals, bottled water, milk, medicine, or dry ration packs.",
-      openNote: "Anyone can post — no sign in needed. Teams send the boxes to affected families.",
+      openNote: "One-tap sign-in with a Hotel, Mart or Volunteer account. Teams send the boxes to affected families.",
       partnerTypeLabel: "Business / Donor Type",
       partnerTypes: ["Hotel / Restaurant", "Supermarket / Mart", "Bakery / Kitchen", "Community / NGO"],
       donorNameLabel: "Hotel, Mart or Donor Name",
@@ -537,11 +598,67 @@ export const APP_I18N = {
       sessionNotSignedIn: "Not signed in",
       sessionGuestPerms: "Submit requests, view public dashboard",
       roleExplainerTitle: "Access depends on your role",
+      roleExplainerLines: [
+        "Guest can submit and track a request.",
+        "Coordinator can assign resources and claim supplies.",
+        "Admin can run crisis drills and use protected audit tools.",
+        "Permissions are verified server-side at the API boundary for every protected action."
+      ],
       dbEyebrow: "DATABASE & API CONNECTION",
       dbTitle: "Connected storage backend",
       dbApiMode: "API mode",
       dbDriver: "Database driver",
       dbPersistence: "Persistence"
+    },
+    palette: {
+      navigate: "Navigate",
+      tickets: "Tickets",
+      actionsGroup: "Quick actions",
+      hint: "Quick action",
+      "rahat-ai": "Open Rahat AI",
+      copilot: "Open Copilot",
+      "verify-ledger": "Verify Ledger",
+      "crisis-surge": "Run Crisis Surge"
+    },
+    print: {
+      sitrepKicker: "RAHATRELAY EMERGENCY OPERATIONS SITREP",
+      sitrepTitle: "Flood Response Situation Report",
+      generated: "Generated",
+      org: "Org",
+      preparedBy: "Prepared by",
+      kpis: ["Total Tickets", "Pending / Queued", "Assigned", "Completed", "Critical (≥80)"],
+      sectorDemand: "Sector Demand Breakdown",
+      sectorCols: ["Sector", "Pending", "Assigned", "Total"],
+      readiness: "Fleet & Relief Readiness",
+      readinessRows: ["Units Available / Total", "Edible Boxes Remaining", "Expiring Soon (≤ 2h)", "Expired Batches Locked"],
+      boxes: "boxes",
+      batches: "batch(es)",
+      integrity: "SHA-256 Audit Ledger & SLA Status",
+      auditChain: "Audit Chain",
+      verifiedIntact: "VERIFIED INTACT",
+      attentionNeeded: "ATTENTION NEEDED",
+      slaEscalations: "SLA Escalations",
+      activeAlerts: "active alert(s)",
+      records: "records",
+      passKicker: "RAHATRELAY OFFLINE FIELD WAYBILL",
+      passTitle: "Rescue Dispatch Pass",
+      passFields: ["Ticket ID", "Sector / Area", "Location / Landmark", "Assigned Unit", "Household Size", "Need & Status"],
+      pendingAssignment: "PENDING ASSIGNMENT",
+      people: "people",
+      printBtn: "Print / Save PDF",
+      closeBtn: "Close",
+      verifiedQr: "Verified offline QR waybill"
+    },
+    greeting: {
+      askAi: "Ask Rahat AI",
+      openHomeHelp: "Open Home Help",
+      listen: "Listen (TTS)",
+      editName: "Edit my name",
+      displayNameLabel: "Your display name",
+      save: "Save",
+      cancel: "Cancel",
+      nameUpdated: "profile name updated",
+      nameError: "Could not update name."
     },
     drawers: {
       aiTitle: "Rahat AI Helper",
@@ -561,6 +678,110 @@ export const APP_I18N = {
       send: "Send",
       confirmSendRequest: "Submit Flood Help Request",
       close: "Close"
+    },
+    workspaces: {
+      headerGreeting: "Assalam-o-Alaikum, {name}!",
+      hubEyebrow: "YOUR PERSONAL WORKSPACE",
+      resident: {
+        title: "Resident Care Hub",
+        subtitle: "Get flood help, reach Rahat AI, book home repairs and track your tickets — all in one place.",
+        hubLabel: "My Care Hub",
+        roleBadge: "Resident",
+        actions: {
+          help: "Get Flood Help",
+          ai: "Rahat AI Voice/Chat",
+          repairs: "Home Repairs",
+          track: "Track Ticket"
+        },
+        hub: {
+          title: "How can we help you today?",
+          desc: "Four big actions cover almost everything a family needs during and after a flood.",
+          latestTicket: "Your latest ticket",
+          noTicket: "No ticket yet — tap Get Flood Help to ask for rescue, food or shelter."
+        }
+      },
+      donor: {
+        title: "Food Partner Portal",
+        subtitle: "Post surplus food, watch freshness timers and dispatch boxes to affected sectors.",
+        hubLabel: "Food Partner Portal",
+        roleBadge: "Food Partner",
+        actions: {
+          post: "Post Surplus",
+          send: "Send 5 / 10",
+          board: "Freshness Board",
+          ai: "Rahat AI"
+        },
+        hub: {
+          title: "Turn surplus into meals.",
+          desc: "Post fresh boxes so coordinators can dispatch them to affected families before they spoil.",
+          totalBoxesSent: "Total Boxes Sent",
+          remaining: "Boxes remaining",
+          freshBatches: "Fresh batches",
+          expiringSoon: "Expiring soon",
+          overview: "Your batches overview",
+          noBatches: "No batches posted yet — use Post Surplus to add your first one."
+        }
+      },
+      volunteer: {
+        title: "Field Runner View",
+        subtitle: "See available and active dispatch runs, and set your availability in one tap.",
+        hubLabel: "My Field Runs",
+        roleBadge: "Volunteer",
+        actions: {
+          available: "Available Now",
+          active: "Active Runs",
+          food: "Food Dispatch",
+          ai: "Rahat AI"
+        },
+        hub: {
+          title: "Your runs at a glance.",
+          desc: "Simplified cards for the field — open jobs first, then the runs already on the road.",
+          openRuns: "Open requests",
+          activeRuns: "Assigned to a team",
+          freeTeams: "Ready teams",
+          myStatus: "My availability",
+          availableNow: "Available for a run",
+          onDuty: "All teams are on duty",
+          noRuns: "No open requests right now. Check back soon.",
+          viewRequest: "Open board"
+        }
+      },
+      coordinator: {
+        title: "Command Center",
+        subtitle: "Live KPIs, sector map, ranked triage queue, recommendations and crisis surge.",
+        hubLabel: "Command Center",
+        roleBadge: "Coordinator",
+        actions: {
+          command: "Command Center",
+          copilot: "Copilot",
+          surge: "Crisis Surge",
+          ai: "Rahat AI"
+        }
+      },
+      provider: {
+        title: "Service Pro Desk",
+        subtitle: "Accept incoming bookings, manage your listings and publish new services.",
+        hubLabel: "Service Pro Desk",
+        roleBadge: "Service Pro",
+        actions: {
+          bookings: "Incoming Bookings",
+          listings: "My Listings",
+          publish: "Publish Service",
+          ai: "Rahat AI"
+        }
+      },
+      governance: {
+        title: "Governance & Audit Desk",
+        subtitle: "Verify the SHA-256 ledger, review pending listings and audit the full activity record.",
+        hubLabel: "Audit Desk",
+        roleBadge: "Governance",
+        actions: {
+          verify: "Verify Ledger",
+          logbook: "Activity Log",
+          approvals: "Pending Approvals",
+          ai: "Rahat AI"
+        }
+      }
     }
   },
   ur: {
@@ -568,13 +789,47 @@ export const APP_I18N = {
     brandTag: "عوامی و سیلابی امدادی نظام",
     brandFootnote: "مقامی امدادی ڈیسک",
     liveBadge: "لائیو",
+    sectors: {
+      "Sector A": "سیکٹر اے",
+      "Sector B": "سیکٹر بی",
+      "Sector C": "سیکٹر سی",
+      "Sector D": "سیکٹر ڈی"
+    },
+    severity: {
+      CALM: "پرسکون",
+      WATCH: "چوکنا",
+      WARNING: "سیلاب کی تنبیہ",
+      EMERGENCY: "شدید سیلاب"
+    },
     common: {
       retry: "دوبارہ کوشش",
       refresh: "تازہ کریں",
       close: "بند کریں",
       cancel: "منسوخ",
       optional: "اختیاری",
-      loading: "لوڈ ہو رہا ہے…"
+      loading: "لوڈ ہو رہا ہے…",
+      dispatchFailed: "ترسیل ناکام",
+      persistentDb: "مستقل ڈیٹا بیس فعال",
+      serverlessDb: "ورسل / لوکل API",
+      checkingChain: "مکمل سرگرمی زنجیر چیک ہو رہی ہے…",
+      signInLedger: "ریکارڈ کی تصدیق کے لیے سائن ان کریں۔",
+      resetDefaultApi: "ڈیفالٹ /api استعمال کریں",
+      backendUpdated: "بیک اینڈ کنکشن اپ ڈیٹ ہوگیا۔",
+      signedInAs: "{name} کے طور پر سائن ان",
+      signInFailed: "سائن ان ناکام",
+      requestError: "درخواست مکمل نہیں ہو سکی",
+      skipLink: "مرکزی مواد پر جائیں",
+      connected: "منسلک",
+      offline: "آف لائن",
+      applyEndpoint: "سرور لاگو کریں",
+      externalJavaUrl: "اختیاری بیرونی جاوا سرور URL",
+      externalJavaHint: "بلٹ اِن /api اور ڈیٹا بیس استعمال کرنے کے لیے خالی چھوڑیں",
+      externalJavaPlaceholder: "https://your-java-backend.onrender.com (ڈیفالٹ کے لیے خالی چھوڑیں)",
+      permanentDb: "مستقل ڈیٹا بیس",
+      tempDbHint: "عارضی /tmp SQLite (مستقل ذخیرے کے لیے Vercel میں DATABASE_URL یا TURSO_DATABASE_URL شامل کریں)",
+      javaApiMode: "جاوا 21 HTTP سرور",
+      vercelApiMode: "Vercel سرور لیس API",
+      floodAlert: "سیلاب کی تنبیہ:"
     },
     topbar: { kicker: "عوامی سیلابی امدادی نظام" },
     nav: {
@@ -645,6 +900,32 @@ export const APP_I18N = {
         "ہوٹل و مارٹ خوراک ٹریکنگ",
         "شفاف عوامی ریکارڈ"
       ],
+      howEyebrow: "استعمال کا آسان طریقہ",
+      howTitle: "تین آسان مراحل میں فوری مدد",
+      behindEyebrow: "پردے کے پیچھے",
+      archEyebrow: "سسٹم کی ساخت",
+      archOpen: "▲ تہہ بند کریں",
+      archClosed: "▼ دیکھیں راحت ریلے کیسے بنایا گیا ہے",
+      flow: ["بکھری ہوئی\nدرخواستیں", "اے آئی فوری\nترجیح", "محفوظ\nروانگی", "تصدیق شدہ\nریکارڈ"],
+      archLayers: [
+        "React 19 + Framer Motion انٹرفیس",
+        "جاوا 21 / سرور لیس SSE گیٹ وے",
+        "ReentrantLock محفوظ ہم آہنگی",
+        "SHA-256 آڈٹ ہیش زنجیر",
+        "SQLite / PostgreSQL اسٹوریج"
+      ],
+      heroChips: {
+        triage: "فوری درجہ بندی",
+        queue: "زیر التوا درخواستیں",
+        chain: "SHA-256 زنجیر",
+        records: "ریکارڈز",
+        offline: "آف لائن تیار",
+        sync: "SSE منسلک",
+        local: "انٹرنیٹ کے بغیر کام کرتا ہے"
+      },
+      storyPovs: ["شہری", "ہوٹل و مارٹ + اے آئی", "کوآرڈینیٹر", "آڈٹر", "گھر کا مالک"],
+      chapterPrefix: "باب",
+      foodBoxesReady: "تیار خوراک کے ڈبے",
       storyChapters: [
         { badge: "مرحلہ 01 · آسان رسائی", title: "صرف ایک منٹ میں مدد کی آواز۔", body: "سیلاب میں پھنسے خاندان اردو یا انگریزی میں بول کر اپنی جگہ بتا سکتے ہیں۔" },
         { badge: "مرحلہ 02 · ہوٹل اور مارٹس", title: "تازہ کھانا متاثرین تک پہنچے۔", body: "ہوٹل، بیکریاں اور مارٹس کھانا اور راشن خراب ہونے سے پہلے درج کرتے ہیں۔" },
@@ -681,11 +962,12 @@ export const APP_I18N = {
       title: "سیلاب متاثرین کے لیے کھانا اور ضروری سامان بھیجیں۔",
       desc: "ہوٹل، ریسٹورنٹ، بیکریاں اور سپر مارٹس تازہ کھانا، پانی اور راشن یہاں شامل کریں تاکہ رضاکار متاثرہ علاقوں تک بروقت پہنچا سکیں۔",
       kpiAvailable: "دستیاب ڈبے",
+      kpiDispatched: "خاندانوں کو بھیجے گئے ڈبے",
       kpiExpiringSoon: "فوری تقسیم (جلد خراب)",
       kpiPartners: "موجودہ خوراک بیچ",
       donateHeading: "کھانا یا سامان شامل کریں (ہوٹل، مارٹس اور رضاکار)",
       donateSub: "تیار کھانا، پینے کا صاف پانی، دودھ، ادویات یا خشک راشن۔",
-      openNote: "کوئی بھی شامل کر سکتا ہے — سائن ان ضروری نہیں۔ ٹیمیں ڈبے متاثرین تک پہنچاتی ہیں۔",
+      openNote: "ہوٹل، مارٹ یا رضاکار اکاؤنٹ سے ایک کلک میں سائن ان کریں۔ ٹیمیں ڈبے متاثرہ علاقوں تک پہنچاتی ہیں۔",
       partnerTypeLabel: "ادارے کی قسم",
       partnerTypes: ["ہوٹل / ریسٹورنٹ", "سپر مارٹ / دکان", "بیکری / کچن", "فلاحی ادارہ / شہری"],
       donorNameLabel: "ہوٹل یا مارٹ کا نام",
@@ -968,11 +1250,67 @@ export const APP_I18N = {
       sessionNotSignedIn: "لاگ ان نہیں",
       sessionGuestPerms: "درخواست جمع کروائیں، عوامی ڈیش بورڈ دیکھیں",
       roleExplainerTitle: "رسائی آپ کے کردار پر منحصر ہے",
+      roleExplainerLines: [
+        "مہمان درخواست بھیج اور اسٹیٹس دیکھ سکتا ہے۔",
+        "کوآرڈینیٹر ٹیمیں مقرر اور خوراک تقسیم کر سکتا ہے۔",
+        "ایڈمن ہنگامی مشقیں چلا اور محفوظ ریکارڈ چیک کر سکتا ہے۔",
+        "ہر محفوظ عمل کی اجازت سرور پر API پر تصدیق ہوتی ہے۔"
+      ],
       dbEyebrow: "ڈیٹا بیس اور API کنکشن",
       dbTitle: "منسلک اسٹوریج بیک اینڈ",
       dbApiMode: "API موڈ",
       dbDriver: "ڈیٹا بیس ڈرائیور",
       dbPersistence: "مستقل مزاجی"
+    },
+    palette: {
+      navigate: "صفحات",
+      tickets: "درخواستیں",
+      actionsGroup: "فوری اعمال",
+      hint: "فوری عمل",
+      "rahat-ai": "راحت اے آئی کھولیں",
+      copilot: "ٹیم کوپائلٹ کھولیں",
+      "verify-ledger": "ریکارڈ کی تصدیق",
+      "crisis-surge": "ہنگامی مشق چلائیں"
+    },
+    print: {
+      sitrepKicker: "راحت ریلے ہنگامی آپریشنز رپورٹ",
+      sitrepTitle: "سیلاب امدادی صورتحال کی رپورٹ",
+      generated: "تیار کردہ وقت",
+      org: "ادارہ",
+      preparedBy: "تیار کنندہ",
+      kpis: ["کل درخواستیں", "زیر التوا / محفوظ", "ٹیم مقرر", "مکمل", "انتہائی اہم (≥80)"],
+      sectorDemand: "سیکٹر کے مطابق ضرورت",
+      sectorCols: ["سیکٹر", "زیر التوا", "مقرر", "کل"],
+      readiness: "ٹیمیں اور امدادی تیاری",
+      readinessRows: ["دستیاب / کل یونٹس", "باقی خوراک کے ڈبے", "جلد ختم ہونے والے (≤ 2 گھنٹے)", "بند شدہ میعاد ختم ڈبے"],
+      boxes: "ڈبے",
+      batches: "بیچ",
+      integrity: "SHA-256 آڈٹ ریکارڈ اور SLA حالت",
+      auditChain: "آڈٹ زنجیر",
+      verifiedIntact: "مکمل تصدیق شدہ",
+      attentionNeeded: "توجہ درکار",
+      slaEscalations: "SLA انتباہات",
+      activeAlerts: "فعال انتباہ",
+      records: "ریکارڈز",
+      passKicker: "راحت ریلے آف لائن فیلڈ پاس",
+      passTitle: "ریسکیو ڈسپیچ پاس",
+      passFields: ["ٹکٹ نمبر", "سیکٹر / علاقہ", "مقام / نشان", "مقرر یونٹ", "خاندان کے افراد", "ضرورت اور حالت"],
+      pendingAssignment: "ٹیم کی منتظری میں",
+      people: "افراد",
+      printBtn: "پرنٹ / PDF محفوظ کریں",
+      closeBtn: "بند کریں",
+      verifiedQr: "تصدیق شدہ آف لائن QR پاس"
+    },
+    greeting: {
+      askAi: "راحت اے آئی سے پوچھیں",
+      openHomeHelp: "گھریلو مدد کھولیں",
+      listen: "آواز سنیں (TTS)",
+      editName: "اپنا نام تبدیل کریں",
+      displayNameLabel: "آپ کا ظاہری نام",
+      save: "محفوظ کریں",
+      cancel: "منسوخ",
+      nameUpdated: "نام اپ ڈیٹ ہو گیا",
+      nameError: "نام اپ ڈیٹ نہیں ہو سکا۔"
     },
     drawers: {
       aiTitle: "راحت اے آئی مددگار",
@@ -992,6 +1330,110 @@ export const APP_I18N = {
       send: "بھیجیں",
       confirmSendRequest: "امدادی درخواست جمع کروائیں",
       close: "بند کریں"
+    },
+    workspaces: {
+      headerGreeting: "السلام علیکم، {name}!",
+      hubEyebrow: "آپ کا ذاتی ورک اسپیس",
+      resident: {
+        title: "رہائشی نگہداشت مرکز",
+        subtitle: "سیلاب مدد لیں، راحت اے آئی سے بات کریں، گھریلو مرمت بک کریں اور اپنے ٹکٹ ٹریک کریں — سب ایک جگہ۔",
+        hubLabel: "میرا نگہداشت مرکز",
+        roleBadge: "رہائشی",
+        actions: {
+          help: "سیلاب مدد مانگیں",
+          ai: "راحت اے آئی آواز/چیٹ",
+          repairs: "گھریلو مرمت",
+          track: "ٹکٹ ٹریک کریں"
+        },
+        hub: {
+          title: "آج ہم آپ کی کیا مدد کر سکتے ہیں؟",
+          desc: "چار بڑے اعمال سیلاب کے دوران اور بعد میں خاندان کی تقریباً ہر ضرورت پوری کرتے ہیں۔",
+          latestTicket: "آپ کا تازہ ٹکٹ",
+          noTicket: "ابھی کوئی ٹکٹ نہیں — بچاؤ، کھانا یا پناہ کے لیے سیلاب مدد دبائیں۔"
+        }
+      },
+      donor: {
+        title: "فوڈ پارٹنر پورٹل",
+        subtitle: "اضافی کھانا پوسٹ کریں، تازگی ٹائمر دیکھیں اور متاثرہ سیکٹرز کو ڈبے بھیجیں۔",
+        hubLabel: "فوڈ پارٹنر پورٹل",
+        roleBadge: "فوڈ پارٹنر",
+        actions: {
+          post: "اضافی پوسٹ کریں",
+          send: "5 / 10 بھیجیں",
+          board: "تازگی بورڈ",
+          ai: "راحت اے آئی"
+        },
+        hub: {
+          title: "اضافی خوراک کو کھانے میں بدلیں۔",
+          desc: "تازہ ڈبے پوسٹ کریں تاکہ کوآرڈینیٹرز خراب ہونے سے پہلے متاثرہ خاندانوں کو بھیج سکیں۔",
+          totalBoxesSent: "کل بھیجے گئے ڈبے",
+          remaining: "باقی ڈبے",
+          freshBatches: "تازہ بیچ",
+          expiringSoon: "جلد ختم",
+          overview: "آپ کے بیچ کا جائزہ",
+          noBatches: "ابھی کوئی بیچ پوسٹ نہیں — پہلا شامل کرنے کے لیے اضافی پوسٹ کریں۔"
+        }
+      },
+      volunteer: {
+        title: "فیلڈ رنر ویو",
+        subtitle: "دستیاب اور فعال ڈسپیچ رنز دیکھیں اور ایک ٹیپ میں اپنی دستیابی بتائیں۔",
+        hubLabel: "میرے فیلڈ رنز",
+        roleBadge: "رضاکار",
+        actions: {
+          available: "ابھی دستیاب",
+          active: "فعال رنز",
+          food: "خوراک ترسیل",
+          ai: "راحت اے آئی"
+        },
+        hub: {
+          title: "ایک نظر میں آپ کے رنز۔",
+          desc: "فیلڈ کے لیے آسان کارڈز — پہلے کھلے کام، پھر وہ رنز جو پہلے ہی راستے میں ہیں۔",
+          openRuns: "کھلی درخواستیں",
+          activeRuns: "ٹیم کو سونپی گئیں",
+          freeTeams: "تیار ٹیمیں",
+          myStatus: "میری دستیابی",
+          availableNow: "رن کے لیے دستیاب",
+          onDuty: "تمام ٹیمیں ڈیوٹی پر",
+          noRuns: "ابھی کوئی کھلی درخواست نہیں۔ تھوڑی دیر بعد دیکھیں۔",
+          viewRequest: "بورڈ کھولیں"
+        }
+      },
+      coordinator: {
+        title: "کمانڈ سینٹر",
+        subtitle: "لائیو KPIs، سیکٹر نقشہ، ترجیحی قطار، سفارشات اور ہنگامی مشق۔",
+        hubLabel: "کمانڈ سینٹر",
+        roleBadge: "کوآرڈینیٹر",
+        actions: {
+          command: "کمانڈ سینٹر",
+          copilot: "کوپائلٹ",
+          surge: "ہنگامی مشق",
+          ai: "راحت اے آئی"
+        }
+      },
+      provider: {
+        title: "سروس پرو ڈیسک",
+        subtitle: "آنے والی بکنگز قبول کریں، اپنی لسٹنگز سنبھالیں اور نئی سروس شائع کریں۔",
+        hubLabel: "سروس پرو ڈیسک",
+        roleBadge: "سروس پرو",
+        actions: {
+          bookings: "آنے والی بکنگز",
+          listings: "میری لسٹنگز",
+          publish: "سروس شائع کریں",
+          ai: "راحت اے آئی"
+        }
+      },
+      governance: {
+        title: "گورننس اور آڈٹ ڈیسک",
+        subtitle: "SHA-256 ریکارڈ کی تصدیق کریں، زیر التوا لسٹنگز دیکھیں اور مکمل ریکارڈ کا جائزہ لیں۔",
+        hubLabel: "آڈٹ ڈیسک",
+        roleBadge: "گورننس",
+        actions: {
+          verify: "ریکارڈ تصدیق",
+          logbook: "مکمل ریکارڈ",
+          approvals: "زیر التوا منظوری",
+          ai: "راحت اے آئی"
+        }
+      }
     }
   }
 };

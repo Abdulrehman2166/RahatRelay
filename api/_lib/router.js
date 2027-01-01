@@ -16,7 +16,9 @@ import {
   AccountStateMachine,
   PasswordHasher,
   RolePermissions,
-  sha256Hex
+  issueSignedSession,
+  sha256Hex,
+  verifySignedSession
 } from "./security.js";
 import { greetingFor, handleDualModeApi } from "./dualmode.js";
 
@@ -37,6 +39,12 @@ function toBool(v) {
 function toInt(v, fallback) {
   const n = Number.parseInt(String(v ?? ""), 10);
   return Number.isFinite(n) ? n : fallback;
+}
+
+function createSessionToken(db, username, nowIso, expiresIso) {
+  return db.persistent === false
+    ? issueSignedSession(username, nowIso, expiresIso)
+    : crypto.randomUUID() + crypto.randomUUID().replace(/-/g, "");
 }
 
 function requestRowToJson(row) {
@@ -130,6 +138,25 @@ async function optionalSession(db, headers) {
       "WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>? AND u.status='ACTIVE'",
     [tokenHash, nowIso]
   );
+  if (!row && db.persistent === false) {
+    // Ephemeral Vercel /tmp DB: accept a signed token issued by any instance.
+    const signed = verifySignedSession(token, now);
+    if (signed) {
+      const user = await db.queryOne("SELECT username, role, status FROM users WHERE username=?", [
+        signed.username
+      ]);
+      if (user && user.status === "ACTIVE") {
+        return {
+          token,
+          tokenHash: sha256Hex(token),
+          username: user.username,
+          role: user.role,
+          createdAt: signed.issuedAt
+        };
+      }
+    }
+    return null;
+  }
   if (!row) return null;
 
   const nextExpiry = new Date(now.getTime() + SESSION_LIFETIME_MS).toISOString();
@@ -869,10 +896,10 @@ export async function handleApiRequest({ db, method, path: rawPath, search = "",
 
       const salt = PasswordHasher.newSaltBase64();
       const hash = PasswordHasher.hashBase64(password, salt);
-      const token = crypto.randomUUID() + crypto.randomUUID().replace(/-/g, "");
       const now = new Date();
       const nowIso = now.toISOString();
       const expiresIso = new Date(now.getTime() + SESSION_LIFETIME_MS).toISOString();
+      const token = createSessionToken(db, username, nowIso, expiresIso);
 
       await db.transaction(async (tx) => {
         const dup = await tx.queryOne("SELECT username FROM users WHERE LOWER(username)=LOWER(?)", [username]);
@@ -1017,10 +1044,10 @@ export async function handleApiRequest({ db, method, path: rawPath, search = "",
       };
     }
 
-    const token = crypto.randomUUID() + crypto.randomUUID().replace(/-/g, "");
     const now = new Date();
     const nowIso = now.toISOString();
     const expiresIso = new Date(now.getTime() + SESSION_LIFETIME_MS).toISOString();
+    const token = createSessionToken(db, user.username, nowIso, expiresIso);
 
     await db.transaction(async (tx) => {
       await tx.execute("UPDATE users SET failed_login_attempts=0 WHERE username=? AND status='ACTIVE'", [

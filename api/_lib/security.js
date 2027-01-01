@@ -31,6 +31,59 @@ export function sha256Hex(value) {
   return crypto.createHash("sha256").update(String(value ?? ""), "utf8").digest("hex");
 }
 
+/**
+ * Vercel serverless functions each get an isolated /tmp SQLite file, so a
+ * session row written by one invocation is invisible to the next. For that
+ * ephemeral mode only, sign the session token (HMAC-SHA256) with the username
+ * and expiry so authenticated requests work across instances. Role and account
+ * status are always re-read from the users table, never trusted from the token.
+ */
+function ephemeralSessionSecret() {
+  return String(
+    process.env.SESSION_SECRET ||
+    process.env.VERCEL_PROJECT_ID ||
+    process.env.VERCEL_URL ||
+    "rahatrelay-ephemeral-demo-session"
+  );
+}
+
+export function issueSignedSession(username, issuedAtIso, expiresAtIso) {
+  const payload = JSON.stringify({
+    u: String(username),
+    i: String(issuedAtIso),
+    e: String(expiresAtIso),
+    n: crypto.randomBytes(8).toString("hex")
+  });
+  const encoded = Buffer.from(payload, "utf8").toString("base64url");
+  const sig = crypto
+    .createHmac("sha256", ephemeralSessionSecret())
+    .update(encoded)
+    .digest("base64url");
+  return `v1.${encoded}.${sig}`;
+}
+
+export function verifySignedSession(token, now = new Date()) {
+  const parts = String(token || "").split(".");
+  if (parts.length !== 3 || parts[0] !== "v1") return null;
+  const [, encoded, sig] = parts;
+  const expected = crypto
+    .createHmac("sha256", ephemeralSessionSecret())
+    .update(encoded)
+    .digest("base64url");
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const payload = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
+    if (!payload?.u || !payload?.i || !payload?.e) return null;
+    const nowIso = now.toISOString();
+    if (payload.i > nowIso || payload.e <= nowIso) return null;
+    return { username: payload.u, issuedAt: payload.i, expiresAt: payload.e };
+  } catch {
+    return null;
+  }
+}
+
 /** Matches Java AuditHashChain.hash canonical binary length-prefixed encoding. */
 export function hashAuditRecord(previousHash, id, at, actor, action, details) {
   const chunks = [];
