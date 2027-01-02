@@ -180,8 +180,9 @@ export const APP_I18N = {
       EMERGENCY: "Severe flooding"
     },
     common: {
-      retry: "Retry",
-      refresh: "Refresh",
+      retry: "دوبارہ کوشش",
+      back: "واپس",
+      refresh: "تازہ کریں",
       close: "Close",
       cancel: "Cancel",
       optional: "Optional",

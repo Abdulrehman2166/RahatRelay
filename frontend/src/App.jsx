@@ -751,10 +751,30 @@ export default function App() {
     }
   }
 
+  const pageHistoryRef = useRef([]);
   function navigate(nextPage) {
     if (!PAGE_KEYS.includes(nextPage)) return;
     if (!canViewPage(nextPage)) return;
-    setPage(nextPage);
+    setPage((current) => {
+      if (current && current !== nextPage) {
+        pageHistoryRef.current = [...pageHistoryRef.current, current].slice(-12);
+      }
+      return nextPage;
+    });
+  }
+
+  function goBack() {
+    const history = [...pageHistoryRef.current];
+    while (history.length) {
+      const prev = history.pop();
+      if (prev && prev !== page && canViewPage(prev)) {
+        pageHistoryRef.current = history;
+        setPage(prev);
+        return;
+      }
+    }
+    pageHistoryRef.current = [];
+    setPage(resolveLandingPage(auth));
   }
 
   function goTo(nextPage) {
@@ -1661,6 +1681,17 @@ export default function App() {
             reduceMotion={motionReduced}
             onAction={handleWorkspaceAction}
           />
+          <div className="page-back-row">
+            <button type="button" className="page-back-btn" onClick={goBack} aria-label={t.common.back} title={t.common.back}>
+              <span className="page-back-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M15 18l-6-6 6-6" />
+                  <path d="M9 12h10" />
+                </svg>
+              </span>
+              <span className="page-back-label">{t.common.back}</span>
+            </button>
+          </div>
           <AnimatePresence mode="wait" initial={false}>
             <motion.div key={page} className="page-container" {...pageAnimation}>
               {page === "hub" && (
