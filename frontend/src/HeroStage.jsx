@@ -344,94 +344,6 @@ function KpiBar({ pending, assigned, free, food, auditCount, rm, lang = "en" }) 
   );
 }
 
-// ─── Problem → Solution flow ─────────────────────────────────────────────────
-const FLOW = [
-  { label: "Scattered\nReports",  color: "#637087" },
-  { label: "AI Priority\nTriage", color: "#FF7A68" },
-  { label: "Safe\nDispatch",      color: "#EAD6B7" },
-  { label: "Verified\nRecord",    color: "#52c789" },
-];
-
-function FlowNodeCard({ node, index, scrollYProgress, rm }) {
-  const frac = index / (FLOW.length - 1);
-  const opacity = useTransform(scrollYProgress, [frac * 0.5, frac * 0.5 + 0.3], [0, 1]);
-  const scale   = useTransform(scrollYProgress, [frac * 0.5, frac * 0.5 + 0.3], [0.6, 1]);
-  return (
-    <motion.div className="hs-fn" style={rm ? {} : { opacity, scale }}>
-      <div className="hs-fn-dot" style={{ background: node.color, boxShadow: `0 0 0 6px ${node.color}22` }} />
-      <span className="hs-fn-lbl" style={{ color: node.color }}>
-        {node.label.split("\n").map((l, j) => <span key={j} style={{ display: "block" }}>{l}</span>)}
-      </span>
-    </motion.div>
-  );
-}
-
-function FlowTrack({ rm }) {
-  const ref = useRef(null);
-  const { scrollYProgress } = useScroll({ target: ref, offset: ["start 0.9", "end 0.4"] });
-  const pathLen = useTransform(scrollYProgress, [0, 1], [0, 1]);
-  return (
-    <div ref={ref} className="hs-flow-wrap">
-      <p className="eyebrow" style={{ textAlign: "center", marginBottom: 24 }}>BEHIND THE SCENES</p>
-      <div className="hs-flow-track">
-        <svg className="hs-flow-svg" viewBox="0 0 760 60" aria-hidden="true">
-          <path d="M60,30 L700,30" fill="none" stroke="rgba(20,33,61,0.1)" strokeWidth="2" strokeDasharray="6 4" />
-          {!rm && (
-            <motion.path d="M60,30 L700,30" fill="none" stroke="url(#fg)" strokeWidth="3" strokeLinecap="round"
-              style={{ pathLength: pathLen }} />
-          )}
-          <defs>
-            <linearGradient id="fg" x1="0" y1="0" x2="1" y2="0">
-              <stop offset="0%"   stopColor="#637087" />
-              <stop offset="33%"  stopColor="#FF7A68" />
-              <stop offset="66%"  stopColor="#EAD6B7" />
-              <stop offset="100%" stopColor="#52c789" />
-            </linearGradient>
-          </defs>
-        </svg>
-        {FLOW.map((node, i) => (
-          <FlowNodeCard key={node.label} node={node} index={i} scrollYProgress={scrollYProgress} rm={rm} />
-        ))}
-      </div>
-    </div>
-  );
-}
-
-// ─── Architecture exploder (for teachers / evaluators) ───────────────────────
-const ARCH = [
-  { lbl: "React 19 + Framer Motion UI",  color: "#FF7A68" },
-  { lbl: "FastAPI / Java 21 SSE Gateway", color: "#EAD6B7" },
-  { lbl: "ReentrantLock Concurrency",     color: "#7daeff" },
-  { lbl: "SHA-256 Audit Hash Chain",      color: "#b48aff" },
-  { lbl: "SQLite / PostgreSQL Storage",   color: "#52c789" },
-];
-
-function ArchDiagram({ rm }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <div className="hs-arch-wrap">
-      <p className="eyebrow" style={{ textAlign: "center", marginBottom: 10 }}>SYSTEM ARCHITECTURE</p>
-      <p className="hs-arch-hint" onClick={() => setOpen(v => !v)} role="button" tabIndex={0}
-        onKeyDown={e => e.key === "Enter" && setOpen(v => !v)}>
-        {open ? "▲ Collapse layers" : "▼ Click to see how RahatRelay is built"}
-      </p>
-      <div className="hs-arch-stack">
-        {ARCH.map((layer, i) => (
-          <motion.div key={layer.lbl} className="hs-arch-layer"
-            animate={{ y: rm ? 0 : open ? -(i * 54) : 0, zIndex: ARCH.length - i }}
-            transition={{ type: "spring", stiffness: 200, damping: 28, delay: i * 0.04 }}
-            style={{ borderColor: `${layer.color}44`, boxShadow: open ? `0 ${14}px 32px ${layer.color}18` : "none" }}
-          >
-            <span className="hs-arch-dot" style={{ background: layer.color }} />
-            <span className="hs-arch-lbl">{layer.lbl}</span>
-            <span className="hs-arch-idx" style={{ color: layer.color }}>L{ARCH.length - 1 - i}</span>
-          </motion.div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
 // ─── Main HeroStage export ────────────────────────────────────────────────────
 export default function HeroStage({
   pendingCount = 0,
@@ -515,11 +427,11 @@ export default function HeroStage({
             <RadarSlab pending={pendingCount} assigned={assignedCount} free={freeResourceCount} rm={rmRender} />
           </div>
 
-          {/* L2 ── Telemetry chips */}
+          {/* L2 ── Simple live status chips (no technical jargon) */}
           <div className="hs-layer l2" style={{ transform: "translateZ(0px)" }}>
-            <Chip label="LIVE TRIAGE"    value={pendingCount}  color="#FF7A68" sub="Requests in queue" delay={0.10} rm={rmRender} />
-            <Chip label="SHA-256 CHAIN"  value="✓"            color="#52c789" sub={`${auditCount} records`}       delay={0.22} rm={rmRender} />
-            <Chip label="OFFLINE READY"  value={live?"SYNC":"LOCAL"} color="#EAD6B7" sub={live ? "SSE connected" : "Works without internet"} delay={0.34} rm={rmRender} />
+            <Chip label={t.home.heroChips.triage} value={pendingCount} color="#FF7A68" sub={t.home.heroChips.queue} delay={0.10} rm={rmRender} />
+            <Chip label={t.home.heroChips.chain} value={auditCount} color="#52c789" sub={t.home.heroChips.records} delay={0.22} rm={rmRender} />
+            <Chip label={t.home.heroChips.offline} value={live ? "●" : "○"} color="#EAD6B7" sub={live ? t.home.heroChips.sync : t.home.heroChips.local} delay={0.34} rm={rmRender} />
           </div>
 
           {/* L3 ── Headline + CTAs */}
@@ -559,16 +471,31 @@ export default function HeroStage({
                 <MagBtn className="cta-primary" onClick={() => onNavigate("resident")} rm={rm}>
                   🆘 {t.home.ctaHelp}
                 </MagBtn>
-                <MagBtn className="cta-secondary" onClick={() => onNavigate("relief")} rm={rm}>
-                  🍲 {t.home.ctaFood}
-                </MagBtn>
-                <MagBtn className="cta-secondary" onClick={() => onNavigate(isSignedIn ? "tracker" : "account")} rm={rm}>
-                  {isSignedIn ? `📋 ${t.nav.pages.tracker}` : `🔐 ${t.home.ctaSignIn}`}
-                </MagBtn>
-                <MagBtn className="cta-ai" onClick={onOpenVoice} rm={rm}>
-                  🎙 {t.home.ctaAi}
+                <MagBtn className="cta-secondary" onClick={() => onNavigate("homehelp")} rm={rm}>
+                  🔧 {t.home.ctaHomeProblem}
                 </MagBtn>
               </motion.div>
+
+              <motion.p className="hs-nologin-note"
+                initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.6, delay: 0.34 }}>
+                {t.home.noLoginNote}
+              </motion.p>
+
+              <motion.div className="hs-quick-row"
+                initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.6, delay: 0.4, ease: [0.22, 1, 0.36, 1] }}>
+                <span className="hs-quick-label">{t.home.quickHelpLabel}</span>
+                <button type="button" className="hs-quick-chip" onClick={onOpenVoice}>🎙 {t.home.ctaAi}</button>
+                <button type="button" className="hs-quick-chip" onClick={() => onNavigate("relief")}>🍲 {t.home.ctaFood}</button>
+                <button type="button" className="hs-quick-chip" onClick={() => onNavigate("homehelp")}>🔧 {t.nav.pages.homehelp}</button>
+                <button type="button" className="hs-quick-chip" onClick={() => onNavigate("tracker")}>📋 {t.home.ctaTrack}</button>
+              </motion.div>
+
+              <motion.button type="button" className="hs-signin-link"
+                initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.6, delay: 0.48 }}
+                onClick={() => onNavigate("account")}>
+                {isSignedIn ? `✓ ${t.nav.signedInAs} — ${displayName || username || ""}` : t.home.ctaSignIn} →
+              </motion.button>
 
               <div className="hs-trust">
                 {t.home.trust.map((item) => (
@@ -588,10 +515,6 @@ export default function HeroStage({
       />
 
       <HowItWorks rm={rmRender} lang={lang} />
-
-      <FlowTrack rm={rmRender} />
-
-      <ArchDiagram rm={rmRender} />
     </div>
   );
 }

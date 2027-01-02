@@ -392,6 +392,14 @@ async function initSchemaAndSeed(adapter) {
   return runSchemaAndSeed(adapter, false);
 }
 
+async function addColumnIfMissing(adapter, table, column, definition) {
+  try {
+    await adapter.execRaw(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  } catch {
+    // Column already exists (or the driver rejects a duplicate) — safe to ignore.
+  }
+}
+
 async function runSchemaAndSeed(adapter, isPg) {
   const auditSeqCol = isPg ? "seq BIGSERIAL," : "";
 
@@ -476,7 +484,8 @@ async function runSchemaAndSeed(adapter, isPg) {
       district_id TEXT NOT NULL DEFAULT 'demo-district',
       priority_score INTEGER NOT NULL DEFAULT 0,
       score_breakdown TEXT NOT NULL DEFAULT '',
-      source TEXT NOT NULL DEFAULT 'WEB'
+      source TEXT NOT NULL DEFAULT 'WEB',
+      email TEXT
     );
     CREATE TABLE IF NOT EXISTS resources (
       id TEXT PRIMARY KEY,
@@ -549,6 +558,7 @@ async function runSchemaAndSeed(adapter, isPg) {
       customer_username TEXT NOT NULL DEFAULT 'guest',
       customer_name TEXT NOT NULL,
       customer_phone TEXT NOT NULL,
+      customer_email TEXT NOT NULL DEFAULT '',
       issue TEXT NOT NULL,
       address TEXT NOT NULL,
       preferred_time TEXT NOT NULL DEFAULT '',
@@ -558,6 +568,11 @@ async function runSchemaAndSeed(adapter, isPg) {
       created_at TEXT NOT NULL
     );
   `);
+
+  // Additive column migrations so databases created before a column existed keep working.
+  // `ALTER TABLE ... ADD COLUMN` is idempotent-guarded by try/catch across SQLite/libSQL/Postgres.
+  await addColumnIfMissing(adapter, "requests", "email", "TEXT");
+  await addColumnIfMissing(adapter, "home_service_requests", "customer_email", "TEXT NOT NULL DEFAULT ''");
 
   const now = new Date().toISOString();
   await adapter.execute(

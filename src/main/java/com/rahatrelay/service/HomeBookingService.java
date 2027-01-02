@@ -97,7 +97,8 @@ public class HomeBookingService {
 
     public HomeServiceRequest book(UUID clientId, String listingId, String issue,
                                    String customerUsername, String customerName,
-                                   String customerPhone, String address, String preferredTime,
+                                   String customerPhone, String customerEmail,
+                                   String address, String preferredTime,
                                    int estimatedMin, int estimatedMax) {
         Objects.requireNonNull(clientId, "id");
         String cleanIssue = requireLength(issue, 3, 600, "Problem description");
@@ -106,6 +107,10 @@ public class HomeBookingService {
         String cleanPhone = customerPhone == null ? "" : customerPhone.trim();
         if (!cleanPhone.isEmpty() && cleanPhone.length() > 30) {
             throw new IllegalArgumentException("Phone number is too long.");
+        }
+        String cleanEmail = customerEmail == null ? "" : customerEmail.trim().toLowerCase(Locale.ROOT);
+        if (!cleanEmail.isEmpty() && !cleanEmail.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$")) {
+            throw new IllegalArgumentException("Enter a valid email so you can track this booking.");
         }
         String cleanTime = preferredTime == null ? "" : preferredTime.trim();
         if (cleanTime.length() > 80) throw new IllegalArgumentException("Preferred time is too long.");
@@ -130,7 +135,7 @@ public class HomeBookingService {
             }
             HomeServiceRequest request = new HomeServiceRequest(
                     clientId, listingId, listing.category(), cleanIssue,
-                    customerUsername, cleanName, cleanPhone, cleanAddress, cleanTime,
+                    customerUsername, cleanName, cleanPhone, cleanEmail, cleanAddress, cleanTime,
                     estimatedMin, estimatedMax, BookingStatus.REQUESTED,
                     listing.providerUsername(), clock.now(), null, null);
             if (!bookings.insertIfNoActiveBooking(request)) {
@@ -175,10 +180,16 @@ public class HomeBookingService {
     }
 
     public List<HomeServiceRequest> visibleBookings(String username, UserRole role) {
+        return visibleBookings(username, role, null);
+    }
+
+    public List<HomeServiceRequest> visibleBookings(String username, UserRole role, String email) {
         if (isCoordinatorOrAdmin(role)) return bookings.findAll();
-        if (username == null) return List.of();
-        if (role == UserRole.PROVIDER) return bookings.findByProvider(username);
-        return bookings.findByCustomer(username);
+        if (username != null && role == UserRole.PROVIDER) return bookings.findByProvider(username);
+        if (username != null) return bookings.findByCustomer(username);
+        // Guests: only their own bookings, matched by the email they booked with.
+        if (email != null && !email.isBlank()) return bookings.findByCustomerEmail(email.trim());
+        return List.of();
     }
 
     private static boolean isCoordinatorOrAdmin(UserRole role) {

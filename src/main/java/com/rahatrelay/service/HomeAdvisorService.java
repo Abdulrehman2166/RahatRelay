@@ -150,11 +150,12 @@ public final class HomeAdvisorService {
 
     private static final Map<ListingCategory, List<String>> CATEGORY_WORDS = Map.of(
             ListingCategory.ELECTRICAL, words("electric", "electrical", "light", "bulb", "fan", "socket", "switch",
-                    "wire", "wiring", "breaker", "fuse", "power", "current", "short", "spark", "ترسیل", "بجلی",
-                    "لائٹ", "پنکھا", "ساکٹ", "سوئچ", "تار", "فیوز", "bijli", "pankha", "taar", "fan", "bulb", "socket", "switch", "wire", "fuse"),
+                    "wire", "wiring", "breaker", "mcb", "fuse", "power", "current", "short", "spark", "ups", "inverter",
+                    "voltage", "stabilizer", "ترسیل", "بجلی",
+                    "لائٹ", "پنکھا", "ساکٹ", "سوئچ", "تار", "فیوز", "bijli", "pankha", "taar", "fan", "bulb", "socket", "switch", "wire", "fuse", "ups", "inverter"),
             ListingCategory.PLUMBING, words("tap", "faucet", "pipe", "leak", "water", "sink", "drain", "motor",
-                    "pump", "tube", "shower", "نل", "ٹونٹی", "پائپ", "پانی", "لیک", "نالا", "موٹر", "ٹپک", "nap", "nal", "nalka", "tonti", "tap",
-                    "pani", "paani", "pipe", "leak", "tipta", "tapak", "nalla", "motar", "motor", "pump", "shower"),
+                    "pump", "booster", "tube", "shower", "نل", "ٹونٹی", "پائپ", "پانی", "لیک", "نالا", "موٹر", "ٹپک", "nap", "nal", "nalka", "tonti", "tap",
+                    "pani", "paani", "pipe", "leak", "tipta", "tapak", "nalla", "motar", "motor", "pump"),
             ListingCategory.SANITARY, words("toilet", "commode", "flush", "sewer", "septic", "sanitary",
                     "garbage", "waste", "bathroom", "washroom", "smell", "ٹوائلٹ", "کمود", "فلش", "سیور", "گندا",
                     "گندگی", "صفائی", "بیت الخلا", "بدبو", "toilet", "commode", "flush", "sewer", "ganda", "safai", "badbu", "bathroom"),
@@ -162,7 +163,7 @@ public final class HomeAdvisorService {
                     "ac", "geyser", "water heater", "heater", "microwave", "oven", "tv", "freezer", "دھلائی",
                     "فریج", "واشنگ", "اے سی", "گیزر", "ہیٹر", "چولہا", "fridge", "washing", "machine", "ac", "geyser", "heater", "chulha"),
             ListingCategory.CIVIL, words("wall", "crack", "plaster", "tile", "paint", "roof", "ceiling", "concrete",
-                    "floor", "diwar", "دیوار", "درار", "چھت", "پلستر", "ٹائل", "پینٹ", "سیمنٹ", "deewar", "darar", "seelan", "chhat", "tile", "paint"),
+                    "floor", "door", "lock", "hinge", "wood", "carpenter", "diwar", "دیوار", "درار", "چھت", "پلستر", "ٹائل", "پینٹ", "سیمنٹ", "دراز", "تالا", "deewar", "darar", "seelan", "chhat", "tile", "paint", "door", "lock"),
             ListingCategory.CLEANING, words("clean", "cleaning", "dust", "mold", "mould", "pest", "insect", "cockroach",
                     "termite", "صفائی", "گندگی", "کیڑے", "دھول", "پھپھوندی", "سفائی", "safai", "keere", "phaphundi", "dust", "mold")
     );
@@ -533,7 +534,8 @@ public final class HomeAdvisorService {
 
     private static String pickTopicKey(String lower, ListingCategory category) {
         if (category == ListingCategory.ELECTRICAL) {
-            if (containsAny(lower, "socket", "switch", "fuse", "breaker", "ساکٹ", "سوئچ", "فیوز")) return "ELECTRICAL_SOCKET";
+            if (containsAny(lower, "socket", "switch", "fuse", "breaker", "mcb", "ups", "inverter", "trip",
+                    "ساکٹ", "سوئچ", "فیوز")) return "ELECTRICAL_SOCKET";
             return "ELECTRICAL_LIGHT_FAN";
         }
         if (category == ListingCategory.PLUMBING) {
@@ -559,6 +561,9 @@ public final class HomeAdvisorService {
         return false;
     }
 
+    /** Topics that must never be attempted DIY — heating/gas appliances need a qualified technician. */
+    private static final Set<String> PROFESSIONAL_TOPICS = Set.of("APPLIANCE_HEATER");
+
     /** Core entry point: returns a localized, safe, costed solution plan. */
     public Advice advise(String issue, String categoryHint, String languageHint) {
         String issueText = issue == null ? "" : issue.trim();
@@ -573,7 +578,9 @@ public final class HomeAdvisorService {
         }
         String key = pickTopicKey(issueText.toLowerCase(Locale.ROOT), category);
         Topic topic = TOPICS.getOrDefault(key, TOPICS.get(CATEGORY_FALLBACK.getOrDefault(category, "GENERAL_HOME")));
-        return new Advice(lang, category, key, true, topic.title, SAFE_WARNING, topic.diagnosis,
+        boolean diyAllowed = !PROFESSIONAL_TOPICS.contains(key);
+        return new Advice(lang, category, key, diyAllowed, topic.title,
+                diyAllowed ? SAFE_WARNING : SAFETY_WARNING, topic.diagnosis,
                 topic.steps, topic.parts, topic.tools, topic.time, topic.prevention,
                 topic.laborMin(), topic.laborMax());
     }

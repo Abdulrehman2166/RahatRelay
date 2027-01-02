@@ -59,6 +59,7 @@ function requestRowToJson(row) {
     children: Boolean(Number(row.children)),
     elderly: Boolean(Number(row.elderly)),
     notes: row.notes ?? "",
+    email: row.email ?? null,
     status: row.status,
     createdAt: row.created_at,
     assignedResourceId: row.assigned_resource_id ?? null,
@@ -67,6 +68,16 @@ function requestRowToJson(row) {
     source: row.source || "WEB"
   };
 }
+
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+/** Lower-cases and trims an email for case-insensitive private lookups. */
+function normalizeEmail(value) {
+  return String(value ?? "").trim().toLowerCase();
+}
+
+/** Roles allowed to read the full dispatch queue (every stranger's ticket) and teams. */
+const FULL_QUEUE_ROLES = new Set(["COORDINATOR", "ADMIN", "AGENCY_ADMIN", "SUPER_ADMIN", "AUDITOR"]);
 
 function resourceRowToJson(row) {
   return {
@@ -358,6 +369,40 @@ export async function handleApiRequest({ db, method, path: rawPath, search = "",
     }
   }
 
+  // Private email + ticket lookup. Guests/residents can ONLY reach their own tickets here.
+  if (path === "/api/requests/track") {
+    if (upperMethod !== "GET") return { status: 405, body: { ok: false, error: "Method not allowed" } };
+    const session = await optionalSession(db, headers);
+    const isStaff = session && FULL_QUEUE_ROLES.has(session.role);
+    const email = normalizeEmail(query.get("email"));
+    const ticketId = String(query.get("ticketId") || "").trim();
+
+    if (isStaff && !email) {
+      // Staff may look a ticket up by id alone.
+      if (!ticketId) return { status: 400, body: { ok: false, error: "Provide a ticketId." } };
+      const row = await db.queryOne("SELECT * FROM requests WHERE id=?", [ticketId]);
+      if (!row) return { status: 404, body: { ok: false, error: "No ticket found for that id." } };
+      return { status: 200, body: { ok: true, items: [await refreshTriageRow(db, row)] } };
+    }
+    if (!email || !EMAIL_REGEX.test(email)) {
+      return { status: 400, body: { ok: false, error: "Enter the email address you used to submit the request." } };
+    }
+    if (ticketId) {
+      const row = await db.queryOne("SELECT * FROM requests WHERE id=?", [ticketId]);
+      if (!row || normalizeEmail(row.email) !== email) {
+        return { status: 404, body: { ok: false, error: "No ticket found for that email and ticket ID." } };
+      }
+      return { status: 200, body: { ok: true, items: [await refreshTriageRow(db, row)] } };
+    }
+    const rows = await db.queryAll(
+      "SELECT * FROM requests WHERE LOWER(email)=? ORDER BY created_at DESC",
+      [email]
+    );
+    const items = [];
+    for (const row of rows) items.push(await refreshTriageRow(db, row));
+    return { status: 200, body: { ok: true, items } };
+  }
+
   // Single request GET /api/requests/:id
   if (path.startsWith("/api/requests/") && path.length > "/api/requests/".length) {
     if (upperMethod !== "GET") return { status: 405, body: { ok: false, error: "Method not allowed" } };
@@ -367,6 +412,15 @@ export async function handleApiRequest({ db, method, path: rawPath, search = "",
     }
     const row = await db.queryOne("SELECT * FROM requests WHERE id=?", [requestId]);
     if (!row) return { status: 404, body: { ok: false, error: "Request not found" } };
+    // Privacy: only the owner (matching email) or dispatch staff may read a ticket by id.
+    const session = await optionalSession(db, headers);
+    const isStaff = session && FULL_QUEUE_ROLES.has(session.role);
+    if (!isStaff) {
+      const email = normalizeEmail(query.get("email"));
+      if (!email || normalizeEmail(row.email) !== email) {
+        return { status: 403, body: { ok: false, error: "This ticket is private. Track it with the email you submitted it with." } };
+      }
+    }
     return {
       status: 200,
       body: { ok: true, request: await refreshTriageRow(db, row) }
@@ -376,7 +430,20 @@ export async function handleApiRequest({ db, method, path: rawPath, search = "",
   // /api/requests
   if (path === "/api/requests") {
     if (upperMethod === "GET") {
-      const rows = await db.queryAll("SELECT * FROM requests");
+      const session = await optionalSession(db, headers);
+      const isStaff = session && FULL_QUEUE_ROLES.has(session.role);
+      let rows;
+      if (isStaff) {
+        rows = await db.queryAll("SELECT * FROM requests ORDER BY created_at DESC");
+      } else {
+        // Guests and residents only ever see their OWN tickets, matched by email.
+        const email = normalizeEmail(query.get("email"));
+        if (!email) return { status: 200, body: { items: [] } };
+        rows = await db.queryAll(
+          "SELECT * FROM requests WHERE LOWER(email)=? ORDER BY created_at DESC",
+          [email]
+        );
+      }
       const items = [];
       for (const row of rows) {
         items.push(await refreshTriageRow(db, row));
@@ -389,10 +456,12 @@ export async function handleApiRequest({ db, method, path: rawPath, search = "",
         const area = String(body.area ?? "Unknown").trim();
         const householdSize = toInt(body.householdSize ?? 1, 1);
         const need = String(body.need ?? "RESCUE").trim().toUpperCase();
+        const email = normalizeEmail(body.email);
         if (location.length < 3) throw new Error("Location is required");
         if (!area) throw new Error("Area is required");
         if (householdSize < 1 || householdSize > 30) throw new Error("Household size must be 1-30");
         if (!VALID_NEEDS.has(need)) throw new Error("Invalid need type");
+        if (!EMAIL_REGEX.test(email)) throw new Error("A valid email address is required to track your request.");
 
         const medical = toBool(body.medical);
         const children = toBool(body.children);
@@ -416,7 +485,7 @@ export async function handleApiRequest({ db, method, path: rawPath, search = "",
 
         await db.transaction(async (tx) => {
           await tx.execute(
-            "INSERT INTO requests(id,location,area,household_size,need,medical,children,elderly,notes,status,created_at,assigned_resource_id,priority_score,score_breakdown,source) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO requests(id,location,area,household_size,need,medical,children,elderly,notes,status,created_at,assigned_resource_id,priority_score,score_breakdown,source,email) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             [
               id,
               location,
@@ -432,7 +501,8 @@ export async function handleApiRequest({ db, method, path: rawPath, search = "",
               null,
               triage.score,
               triage.breakdown.join("\n"),
-              "WEB"
+              "WEB",
+              email
             ]
           );
           await appendAudit(tx, "resident", "REQUEST_SUBMITTED", `Request ${id} status=PENDING source=WEB`);
@@ -640,6 +710,9 @@ export async function handleApiRequest({ db, method, path: rawPath, search = "",
   // /api/resources
   if (path === "/api/resources") {
     if (upperMethod === "GET") {
+      // Fleet/teams and sector capacity are internal dispatch data — never public.
+      const auth = await requirePermission(db, headers, ["resources.manage", "requests.assign"]);
+      if (auth.error) return auth.error;
       const rows = await db.queryAll("SELECT * FROM resources");
       return { status: 200, body: { items: rows.map(resourceRowToJson) } };
     }

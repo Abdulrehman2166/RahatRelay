@@ -402,7 +402,7 @@ export function TrendChart({ requests }) {
             return (
               <g key={val}>
                 <line x1={padL} y1={y} x2={w - padR} y2={y} stroke="rgba(231,220,200,0.09)" strokeDasharray="4 6" />
-                <text x={padL - 8} y={y + 4} textAnchor="end" fill="#8C9DBB" fontSize="10" fontFamily="Martian Mono, monospace">
+                <text x={padL - 8} y={y + 4} textAnchor="end" fill="#8C9DBB" fontSize="10" fontFamily="JetBrains Mono, monospace">
                   {val}
                 </text>
               </g>
@@ -483,7 +483,7 @@ export function NeedDonutChart({ requests }) {
               })
           )}
           <circle cx={cx} cy={cy} r="49" fill="#0F182B" stroke="rgba(231,220,200,0.14)" strokeWidth="1.5" />
-          <text x={cx} y={cy - 4} textAnchor="middle" fill="#EAD6B7" fontSize="26" fontWeight="700" fontFamily="Martian Mono, monospace">
+          <text x={cx} y={cy - 4} textAnchor="middle" fill="#EAD6B7" fontSize="26" fontWeight="700" fontFamily="JetBrains Mono, monospace">
             {total}
           </text>
           <text x={cx} y={cy + 16} textAnchor="middle" fill="#90A0BE" fontSize="10" letterSpacing="0.12em">
@@ -584,7 +584,7 @@ export function RadialGauge({ id, ratio, colorA, colorB, label, caption }) {
           strokeDasharray={`${dash} ${arcLen.toFixed(1)}`}
           className="radial-arc"
         />
-        <text x={cx} y={cy - 18} textAnchor="middle" fill="#EAD6B7" fontSize="22" fontWeight="700" fontFamily="Martian Mono, monospace">
+        <text x={cx} y={cy - 18} textAnchor="middle" fill="#EAD6B7" fontSize="22" fontWeight="700" fontFamily="JetBrains Mono, monospace">
           {pct}%
         </text>
         <text x={cx} y={cy} textAnchor="middle" fill="#9EB0CE" fontSize="11">
@@ -613,7 +613,7 @@ export function LocationPicker({
     "Open Location to detect GPS automatically, tap a sector on the pad, or pick a nearby landmark."
   );
   const [statusTone, setStatusTone] = useState("neutral");
-  const [pin, setPin] = useState({ x: 145, y: 58, area: area || "Sector A" });
+  const [pin, setPin] = useState({ x: 145, y: 58, area: area || "" });
 
   async function detectCurrentLocation(openDrawerToo = false) {
     if (openDrawerToo) setDrawerOpen(true);
@@ -656,7 +656,7 @@ export function LocationPicker({
             ? `Current location selected: ${formatted}`
             : `Current GPS selected: ${lat.toFixed(5)}, ${lng.toFixed(5)}${accuracy ? ` (±${Math.round(accuracy)}m)` : ""}`
         );
-        onSelectLocation({ location: formatted, area: nextArea, notes: nextNotes });
+        onSelectLocation({ location: formatted, area: nextArea || undefined, notes: nextNotes });
         onNotify?.("Current location selected and added to your request.");
       },
       (err) => {
@@ -683,7 +683,7 @@ export function LocationPicker({
     }
     const nextNotes = mergeGpsNotes(notes, gpsInfo.lat, gpsInfo.lng, gpsInfo.accuracy);
     const nextArea = inferSectorFromPlace(gpsInfo.placeName, area);
-    onSelectLocation({ location: gpsInfo.formatted, area: nextArea, notes: nextNotes });
+    onSelectLocation({ location: gpsInfo.formatted, area: nextArea || undefined, notes: nextNotes });
     onNotify?.("Applied detected current GPS location.");
   }
 
@@ -820,7 +820,7 @@ export function LocationPicker({
           </div>
 
           <div className="location-drawer-foot">
-            <span className="muted small">Active sector: <strong style={{ color: "var(--gold)" }}>{area}</strong></span>
+            <span className="muted small">Active sector: <strong style={{ color: "var(--gold)" }}>{area || "—"}</strong></span>
             <button type="button" className="loc-pill-btn" onClick={() => setDrawerOpen(false)}>
               Done
             </button>

@@ -61,6 +61,8 @@ public class ApiServer {
     private final String dbPath;
     private static final java.time.Duration SESSION_LIFETIME = java.time.Duration.ofHours(8);
     private static final int MAX_BODY_BYTES = 256 * 1024;
+    private static final java.util.regex.Pattern EMAIL_PATTERN =
+            java.util.regex.Pattern.compile("^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$");
     private static final int AI_REQUESTS_PER_MINUTE = 30;
     private final java.util.concurrent.ConcurrentHashMap<String, long[]> aiRateLimits = new java.util.concurrent.ConcurrentHashMap<>();
     // Static assets are read from the classpath once and served from memory with ETag revalidation.
@@ -351,8 +353,9 @@ public class ApiServer {
                     sendJson(ex, 200, Map.of("ok", true, "request", bookingToMap(found)));
                     return;
                 }
-                List<HomeServiceRequest> rows = session == null ? List.of()
-                        : homeBookingService.visibleBookings(session.username, session.role);
+                List<HomeServiceRequest> rows = session == null
+                        ? homeBookingService.visibleBookings(null, null, query.get("email"))
+                        : homeBookingService.visibleBookings(session.username, session.role, query.get("email"));
                 sendJson(ex, 200, Map.of("ok", true, "items", rows.stream()
                         .map(this::bookingToMap).collect(Collectors.toList())));
                 return;
@@ -385,12 +388,14 @@ public class ApiServer {
             }
             if ("POST".equals(method)) {
                 Map<String, Object> body = JsonUtil.parseFlatObject(readBody(ex));
-                UUID clientId = body.get("id") == null || str(body.get("id")).isBlank()
-                        ? UUID.randomUUID() : UUID.fromString(str(body.get("id")));
+                Object clientRef = body.get("id") != null ? body.get("id") : body.get("idempotencyKey");
+                UUID clientId = clientRef == null || str(clientRef).isBlank()
+                        ? UUID.randomUUID() : UUID.fromString(str(clientRef));
                 HomeServiceRequest created = homeBookingService.book(
                         clientId, str(body.get("listingId")), str(body.get("issue")),
                         session == null ? null : session.username,
                         str(body.get("customerName")), str(body.getOrDefault("customerPhone", "")),
+                        str(body.getOrDefault("customerEmail", "")),
                         str(body.get("address")), str(body.getOrDefault("preferredTime", "")),
                         toInt(body.getOrDefault("estimatedPkrMin", 0), 0),
                         toInt(body.getOrDefault("estimatedPkrMax", 0), 0));
@@ -420,6 +425,7 @@ public class ApiServer {
         m.put("issue", r.issue());
         m.put("customerName", r.customerName());
         m.put("customerPhone", r.customerPhone());
+        m.put("customerEmail", r.customerEmail());
         m.put("address", r.address());
         m.put("preferredTime", r.preferredTime());
         m.put("estimatedPkrMin", r.estimatedPkrMin());
@@ -460,12 +466,32 @@ public class ApiServer {
                     recommendResource(ex, path);
                     return;
                 }
+                if (path.equals("/api/requests/track")) {
+                    trackRequests(ex);
+                    return;
+                }
                 if (path.startsWith("/api/requests/") && path.length() > "/api/requests/".length()) {
                     getRequestById(ex, path.substring("/api/requests/".length()));
                     return;
                 }
-                List<Map<String, Object>> list = requestService.listAll().stream().map(this::requestToMap).collect(Collectors.toList());
-                sendJson(ex, 200, Map.of("items", list));
+                // Privacy: only dispatch staff may read the full queue of strangers' tickets.
+                Session session = optionalSession(ex);
+                if (session != null && isFullQueueRole(session.role)) {
+                    List<Map<String, Object>> list = requestService.listAll().stream().map(this::requestToMap).collect(Collectors.toList());
+                    sendJson(ex, 200, Map.of("items", list));
+                    return;
+                }
+                // Guests/residents only ever see their OWN tickets, matched by the email they submitted with.
+                String email = normalizeEmail(queryParams(ex).get("email"));
+                if (email.isBlank() || !EMAIL_PATTERN.matcher(email).matches()) {
+                    sendJson(ex, 200, Map.of("items", List.of()));
+                    return;
+                }
+                List<Map<String, Object>> mine = requestService.listAll().stream()
+                        .filter(r -> email.equalsIgnoreCase(r.email()))
+                        .map(this::requestToMap)
+                        .collect(Collectors.toList());
+                sendJson(ex, 200, Map.of("items", mine));
                 return;
             }
             if ("POST".equals(ex.getRequestMethod())) {
@@ -482,8 +508,13 @@ public class ApiServer {
                 boolean children = toBool(body.get("children"));
                 boolean elderly = toBool(body.get("elderly"));
                 String notes = str(body.getOrDefault("notes", ""));
+                String email = normalizeEmail(body.get("email"));
+                if (!EMAIL_PATTERN.matcher(email).matches()) {
+                    sendJson(ex, 400, errorMap("A valid email address is required to track your request.", "A valid email address is required."));
+                    return;
+                }
                 UUID clientId = body.get("id") == null || str(body.get("id")).isBlank() ? UUID.randomUUID() : UUID.fromString(str(body.get("id")));
-                RescueRequest r = requestService.submit(location, area, household, need, medical, children, elderly, notes, clientId);
+                RescueRequest r = requestService.submit(location, area, household, need, medical, children, elderly, notes, clientId, "WEB", email);
                 sendJson(ex, 201, Map.of("ok", true, "request", requestToMap(r)));
                 return;
             }
@@ -507,7 +538,68 @@ public class ApiServer {
             sendJson(ex, 404, errorMap("Request not found", "Request not found"));
             return;
         }
+        // Privacy: only dispatch staff, or the owner (matching email), may read a ticket by id.
+        Session session = optionalSession(ex);
+        boolean staff = session != null && isFullQueueRole(session.role);
+        if (!staff) {
+            String email = normalizeEmail(queryParams(ex).get("email"));
+            if (email.isBlank() || !email.equalsIgnoreCase(found.get().email())) {
+                sendJson(ex, 403, errorMap("This ticket is private. Track it with the email you submitted it with.", "Private ticket."));
+                return;
+            }
+        }
         sendJson(ex, 200, Map.of("ok", true, "request", requestToMap(found.get())));
+    }
+
+    /** Private email + ticket lookup. Guests/residents can ONLY reach their own tickets here. */
+    private void trackRequests(HttpExchange ex) throws IOException {
+        Map<String, String> query = queryParams(ex);
+        String email = normalizeEmail(query.get("email"));
+        String ticketId = str(query.get("ticketId")).trim();
+        Session session = optionalSession(ex);
+        boolean staff = session != null && isFullQueueRole(session.role);
+
+        if (staff && email.isBlank() && !ticketId.isBlank()) {
+            Optional<RescueRequest> byId = requestService.findById(ticketId);
+            if (byId.isEmpty()) {
+                sendJson(ex, 404, errorMap("No ticket found for that id.", "Not found."));
+                return;
+            }
+            sendJson(ex, 200, Map.of("ok", true, "items", List.of(requestToMap(byId.get()))));
+            return;
+        }
+        if (email.isBlank() || !EMAIL_PATTERN.matcher(email).matches()) {
+            sendJson(ex, 400, errorMap("Enter the email address you used to submit the request.", "Email required."));
+            return;
+        }
+        if (!ticketId.isBlank()) {
+            Optional<RescueRequest> byId = requestService.findById(ticketId);
+            if (byId.isEmpty() || (!staff && !email.equalsIgnoreCase(byId.get().email()))) {
+                sendJson(ex, 404, errorMap("No ticket found for that email and ticket ID.", "Not found."));
+                return;
+            }
+            sendJson(ex, 200, Map.of("ok", true, "items", List.of(requestToMap(byId.get()))));
+            return;
+        }
+        List<Map<String, Object>> mine = requestService.listAll().stream()
+                .filter(r -> email.equalsIgnoreCase(r.email()))
+                .map(this::requestToMap)
+                .collect(Collectors.toList());
+        if (mine.isEmpty()) {
+            sendJson(ex, 404, errorMap("No requests found for that email.", "Not found."));
+            return;
+        }
+        sendJson(ex, 200, Map.of("ok", true, "items", mine));
+    }
+
+    /** Roles allowed to read the full dispatch queue (every stranger's ticket) and teams. */
+    private static boolean isFullQueueRole(UserRole role) {
+        return role == UserRole.COORDINATOR || role == UserRole.AGENCY_ADMIN
+                || role == UserRole.ADMIN || role == UserRole.SUPER_ADMIN || role == UserRole.AUDITOR;
+    }
+
+    private static String normalizeEmail(Object value) {
+        return str(value).trim().toLowerCase(java.util.Locale.ROOT);
     }
 
     private void completeRequest(HttpExchange ex, String path) throws IOException {
@@ -629,6 +721,9 @@ public class ApiServer {
         try {
             if ("OPTIONS".equalsIgnoreCase(ex.getRequestMethod())) { sendJson(ex, 204, Map.of("ok", true)); return; }
             if ("GET".equals(ex.getRequestMethod())) {
+                // Fleet/teams and sector capacity are internal dispatch data — never public.
+                Session session = requireAnyPermission(ex, Permission.RESOURCES_MANAGE, Permission.REQUESTS_ASSIGN);
+                if (session == null) return;
                 List<Map<String, Object>> list = resourceRepo.findAll().stream().map(this::resourceToMap).collect(Collectors.toList());
                 sendJson(ex, 200, Map.of("items", list));
                 return;
@@ -1430,6 +1525,7 @@ public class ApiServer {
         m.put("priorityScore", r.storedPriorityScore());
         m.put("scoreBreakdown", r.scoreBreakdown());
         m.put("source", r.source());
+        m.put("email", r.email());
         return m;
     }
     private Map<String, Object> resourceToMap(Resource r) {

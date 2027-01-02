@@ -16,8 +16,8 @@ public class SqliteRequestRepository {
     public SqliteRequestRepository(Database db) { this.db = db; }
 
     private static final String INSERT_SQL =
-            "INSERT INTO requests(id,location,area,household_size,need,medical,children,elderly,notes,status,created_at,assigned_resource_id,priority_score,score_breakdown,source) " +
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ";
+            "INSERT INTO requests(id,location,area,household_size,need,medical,children,elderly,notes,status,created_at,assigned_resource_id,priority_score,score_breakdown,source,email) " +
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ";
 
     public void save(RescueRequest r) {
         String sql = INSERT_SQL +
@@ -26,7 +26,7 @@ public class SqliteRequestRepository {
                 "children=excluded.children,elderly=excluded.elderly,notes=excluded.notes," +
                 "status=excluded.status,created_at=excluded.created_at," +
                 "assigned_resource_id=excluded.assigned_resource_id,priority_score=excluded.priority_score," +
-                "score_breakdown=excluded.score_breakdown,source=excluded.source";
+                "score_breakdown=excluded.score_breakdown,source=excluded.source,email=excluded.email";
         try (Connection c = db.connect(); PreparedStatement ps = c.prepareStatement(sql)) {
             bind(ps, r);
             ps.executeUpdate();
@@ -82,6 +82,7 @@ public class SqliteRequestRepository {
         ps.setInt(13, r.storedPriorityScore());
         ps.setString(14, String.join("\n", r.scoreBreakdown()));
         ps.setString(15, r.source());
+        ps.setString(16, r.email());
     }
 
     public Optional<RescueRequest> findById(String id) {
@@ -174,7 +175,8 @@ public class SqliteRequestRepository {
                 rs.getString("assigned_resource_id"),
                 rs.getInt("priority_score"),
                 decodeBreakdown(rs.getString("score_breakdown")),
-                rs.getString("source")
+                rs.getString("source"),
+                rs.getString("email")
         );
     }
 

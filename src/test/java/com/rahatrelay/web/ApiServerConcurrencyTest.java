@@ -177,15 +177,21 @@ class ApiServerConcurrencyTest {
             HttpClient client = HttpClient.newHttpClient();
             String token = login(client, server.port());
             UUID id = UUID.randomUUID();
-            String payload = "{\"id\":\"" + id + "\",\"location\":\"Canal Road\",\"area\":\"Sector A\",\"householdSize\":4,\"need\":\"RESCUE\"}";
+            String payload = "{\"id\":\"" + id + "\",\"location\":\"Canal Road\",\"area\":\"Sector A\",\"householdSize\":4,\"need\":\"RESCUE\",\"email\":\"resident@example.com\"}";
 
             HttpResponse<String> created = post(client, server.port(), "/api/requests", payload);
             assertEquals(201, created.statusCode());
             HttpResponse<String> duplicate = post(client, server.port(), "/api/requests", payload);
             assertEquals(409, duplicate.statusCode());
 
-            HttpResponse<String> single = client.send(
+            // Privacy: a ticket is not readable by anyone who lacks the owner email or staff role.
+            HttpResponse<String> anonymousSingle = client.send(
                     HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.port() + "/api/requests/" + id)).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(403, anonymousSingle.statusCode());
+
+            HttpResponse<String> single = client.send(
+                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.port() + "/api/requests/" + id + "?email=resident@example.com")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, single.statusCode());
             assertTrue(single.body().contains(id.toString()));

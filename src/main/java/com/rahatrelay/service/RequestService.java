@@ -39,18 +39,25 @@ public class RequestService {
                                 boolean medical, boolean children, boolean elderly, String notes,
                                 UUID clientRequestId) {
         return submit(location, area, householdSize, need, medical, children, elderly, notes,
-                clientRequestId, "WEB");
+                clientRequestId, "WEB", null);
     }
 
     public RescueRequest submit(String location, String area, int householdSize, NeedType need,
                                 boolean medical, boolean children, boolean elderly, String notes,
                                 UUID clientRequestId, String source) {
+        return submit(location, area, householdSize, need, medical, children, elderly, notes,
+                clientRequestId, source, null);
+    }
+
+    public RescueRequest submit(String location, String area, int householdSize, NeedType need,
+                                boolean medical, boolean children, boolean elderly, String notes,
+                                UUID clientRequestId, String source, String email) {
         validate(location, area, householdSize);
         UUID id = clientRequestId != null ? clientRequestId : UUID.randomUUID();
         RequestStatus status = network.isOnline() ? RequestStatus.PENDING : RequestStatus.QUEUED_OFFLINE;
         RescueRequest draft = new RescueRequest(id, location.trim(), area.trim(), householdSize, need,
                 medical, children, elderly, notes == null ? "" : notes.trim(), status, clock.now(), null,
-                0, List.of(), source);
+                0, List.of(), source, email);
         TriageResult score = triage.score(draft, clock.now());
         RescueRequest r = draft.withTriage(score.score(), score.breakdown());
         if (!repo.insertIfAbsent(r)) {

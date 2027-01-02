@@ -65,7 +65,8 @@ for (const engine of ["node", "sqljs"]) {
           medical: true,
           children: true,
           elderly: false,
-          notes: "Water rising"
+          notes: "Water rising",
+          email: "resident@example.com"
         }
       });
       assert.equal(createRes.status, 201);
@@ -75,7 +76,7 @@ for (const engine of ["node", "sqljs"]) {
         db,
         method: "POST",
         path: "/api/requests",
-        body: { id: reqId, location: "Bridge Street 9", area: "Sector A", householdSize: 5, need: "MEDICAL" }
+        body: { id: reqId, location: "Bridge Street 9", area: "Sector A", householdSize: 5, need: "MEDICAL", email: "resident@example.com" }
       });
       assert.equal(dupRes.status, 409);
 
@@ -331,7 +332,8 @@ test("Vercel handler routes rewritten /api/index?__path=... requests cleanly", a
         location: "Canal Bank",
         area: "Sector B",
         householdSize: 3,
-        need: "RESCUE"
+        need: "RESCUE",
+        email: "canal@example.com"
       })
     ]);
     postReq.method = "POST";

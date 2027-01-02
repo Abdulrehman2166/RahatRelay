@@ -21,6 +21,8 @@ import {
 } from "./voice.js";
 
 const money = (n) => "PKR " + Number(n || 0).toLocaleString("en-PK");
+/** Shared with App.jsx: the email a guest/customer used, so they can track only their own items. */
+const MY_EMAIL_KEY = "rr_my_email";
 const CATEGORIES = ["ALL", "ELECTRICAL", "PLUMBING", "SANITARY", "APPLIANCE", "CIVIL", "CLEANING"];
 const ADVICE_EXAMPLES = [
   "Leaking kitchen tap",
@@ -372,7 +374,7 @@ export function HomeHelpPage({ api, auth, lang, notify, loadAll }) {
   const [listings, setListings] = useState([]);
   const [areaFilter, setAreaFilter] = useState("");
   const [selected, setSelected] = useState(null);
-  const [booking, setBooking] = useState({ issue: "", customerName: "", customerPhone: "", address: "", preferredTime: "" });
+  const [booking, setBooking] = useState({ issue: "", customerName: "", customerPhone: "", customerEmail: "", address: "", preferredTime: "" });
   const [bookingNotice, setBookingNotice] = useState(null);
   const [myBookings, setMyBookings] = useState([]);
   const [recLocale, setRecLocale] = useState("en-US");
@@ -390,9 +392,15 @@ export function HomeHelpPage({ api, auth, lang, notify, loadAll }) {
       const q = new URLSearchParams();
       if (category !== "ALL") q.set("category", category);
       if (areaFilter.trim()) q.set("area", areaFilter.trim());
+      // Privacy + persistence: signed-in customers see their own bookings; guests
+      // (or signed-out visitors) see only the bookings they made with their email.
+      const savedEmail = (globalThis.localStorage?.getItem(MY_EMAIL_KEY) || "").trim();
+      const bookingsUrl = auth.token
+        ? "/api/home/requests"
+        : (savedEmail ? `/api/home/requests?email=${encodeURIComponent(savedEmail)}` : null);
       const [listRes, bookRes] = await Promise.all([
         api("/api/listings" + (q.toString() ? "?" + q : "")),
-        auth.token ? api("/api/home/requests") : Promise.resolve({ items: [] })
+        bookingsUrl ? api(bookingsUrl) : Promise.resolve({ items: [] })
       ]);
       setListings(listRes.items || []);
       setMyBookings(bookRes.items || []);
@@ -406,6 +414,11 @@ export function HomeHelpPage({ api, auth, lang, notify, loadAll }) {
   useEffect(() => {
     if (auth.displayName) setBooking((b) => ({ ...b, customerName: auth.displayName }));
   }, [auth.displayName]);
+
+  function prefillBooking(seed = {}) {
+    const savedEmail = (globalThis.localStorage?.getItem(MY_EMAIL_KEY) || "").trim();
+    setBooking((b) => ({ ...b, customerEmail: b.customerEmail || savedEmail, customerName: auth.displayName || b.customerName, ...seed }));
+  }
 
   async function runAdvisor(overrideIssue, overrideCategory) {
     const text = String(overrideIssue ?? issue).trim();
@@ -432,28 +445,38 @@ export function HomeHelpPage({ api, auth, lang, notify, loadAll }) {
 
   function chooseProvider(listing) {
     setSelected(listing);
-    setBooking((b) => ({ ...b, issue: issue.trim() || advice?.title || "", customerName: auth.displayName || b.customerName }));
+    prefillBooking({ issue: issue.trim() || advice?.title || "" });
     setBookingNotice(null);
   }
 
   async function submitBooking(event) {
     event.preventDefault();
     if (!selected) { setBookingNotice({ tone: "error", text: "Select an approved provider first." }); return; }
+    const email = booking.customerEmail.trim().toLowerCase();
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+      setBookingNotice({ tone: "error", text: "Enter a valid email so you can track this booking." });
+      return;
+    }
     setBookingNotice({ tone: "neutral", text: "Confirming booking…" });
     try {
-      const id = globalThis.crypto?.randomUUID?.() || "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+      const idempotencyKey = globalThis.crypto?.randomUUID?.() || "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
         const r = Math.random() * 16 | 0;
         return (c === "x" ? r : (r & 3 | 8)).toString(16);
       });
       const out = await api("/api/home/requests", {
         method: "POST",
         body: JSON.stringify({
-          id, listingId: selected.id, ...booking,
+          idempotencyKey, id: idempotencyKey, listingId: selected.id, ...booking, customerEmail: email,
           estimatedPkrMin: selected.pkrMin, estimatedPkrMax: selected.pkrMax
         })
       });
-      setBookingNotice({ tone: "success", text: `Booked! Reference ${out.request.id.slice(0, 8).toUpperCase()} · ${out.request.status}` });
-      notify("Home service booking confirmed.");
+      try { globalThis.localStorage?.setItem(MY_EMAIL_KEY, email); } catch { /* storage disabled */ }
+      const ref = String(out.request.id).slice(0, 4).toUpperCase();
+      setBookingNotice({
+        tone: "success",
+        text: `Booking #HB-${ref} sent to ${selected.providerName}. Track it in "My Bookings" with ${email}.`
+      });
+      notify(`Booking sent to ${selected.providerName}.`);
       setSelected(null);
       await Promise.all([refresh(), loadAll()]);
     } catch (err) {
@@ -472,6 +495,8 @@ export function HomeHelpPage({ api, auth, lang, notify, loadAll }) {
   }
 
   const dangerous = advice && (advice.safetyLevel === "CALL_PROFESSIONAL" || !advice.diyAllowed);
+  const emergency = advice && advice.topic === "EMERGENCY";
+  const hasMoney = advice && (Number(advice.estimate?.totalMax) || 0) > 0;
   const est = advice?.estimate || {};
   const ui = getUiText(lang);
   const hh = ui.homehelp;
@@ -527,8 +552,10 @@ export function HomeHelpPage({ api, auth, lang, notify, loadAll }) {
             <div className="rr-advice">
               <Reveal>
                 <div className={`rr-safety ${dangerous ? "danger" : "safe"}`} role="alert">
-                  <strong>{dangerous ? "⚠ STOP — Call a qualified professional / emergency service" : "✓ Safe DIY plan — proceed carefully"}</strong>
-                  <p>{dangerous ? (advice.warning) : advice.warning}</p>
+                  <strong>{emergency ? "⚠ STOP — Call a qualified professional / emergency service"
+                    : dangerous ? "⚠ Safety check — a qualified technician must handle this"
+                    : "✓ Safe DIY plan — proceed carefully"}</strong>
+                  <p>{advice.warning}</p>
                 </div>
               </Reveal>
               <Reveal delay={0.04}>
@@ -546,13 +573,13 @@ export function HomeHelpPage({ api, auth, lang, notify, loadAll }) {
                   </div>
                   <div className="rr-estimate">
                     <span>Estimated total</span>
-                    <strong>{dangerous ? "Professional quote" : `${money(est.totalMin)} – ${money(est.totalMax)}`}</strong>
-                    <small>{dangerous ? "Safety first — do not attempt repair"
-                      : `Parts ${money(est.partsMin)}–${money(est.partsMax)} + labour ${money(est.laborMin)}–${money(est.laborMax)}`}</small>
+                    <strong>{hasMoney ? `${money(est.totalMin)} – ${money(est.totalMax)}` : "Professional quote"}</strong>
+                    <small>{hasMoney ? `Parts ${money(est.partsMin)}–${money(est.partsMax)} + labour ${money(est.laborMin)}–${money(est.laborMax)}`
+                      : "Safety first — do not attempt repair"}</small>
                   </div>
                 </div>
               </Reveal>
-              {!dangerous && (
+              {hasMoney && (
                 <Reveal delay={0.08}>
                   <PkrCostBar
                     parts={est.partsMin || 0}
@@ -570,12 +597,12 @@ export function HomeHelpPage({ api, auth, lang, notify, loadAll }) {
                   <p>{advice.prevention}</p>
                 </div>
                 <div>
-                  <h4>{dangerous ? "Do NOT buy DIY parts" : "Parts & approximate PKR"}</h4>
-                  {dangerous ? <p>A licensed technician will diagnose and quote the correct parts.</p> : (
+                  <h4>Parts &amp; approximate PKR</h4>
+                  {(advice.parts || []).length ? (
                     <table className="rr-table"><thead><tr><th>Part</th><th>Qty</th><th>PKR</th></tr></thead>
                       <tbody>{advice.parts.map((p, i) => <tr key={i}><td>{p.name}</td><td>{p.qty}</td><td>{money(p.pkrMin)}–{money(p.pkrMax)}</td></tr>)}</tbody>
                     </table>
-                  )}
+                  ) : <p className="rr-muted">A licensed technician will diagnose and quote the correct parts.</p>}
                   <h4>Tools &amp; time</h4>
                   <p>{(advice.tools || []).join(" · ")} · {advice.timeEstimate}</p>
                 </div>
@@ -603,6 +630,7 @@ export function HomeHelpPage({ api, auth, lang, notify, loadAll }) {
                 <label>Issue<textarea rows={2} value={booking.issue} onChange={(e) => setBooking({ ...booking, issue: e.target.value })} required /></label>
                 <label>Your name<input value={booking.customerName} onChange={(e) => setBooking({ ...booking, customerName: e.target.value })} required /></label>
                 <label>Phone<input value={booking.customerPhone} onChange={(e) => setBooking({ ...booking, customerPhone: e.target.value })} placeholder="+923001234567" required /></label>
+                <label>Your email (to track this booking)<input type="email" value={booking.customerEmail} onChange={(e) => setBooking({ ...booking, customerEmail: e.target.value })} placeholder="you@example.com" autoComplete="email" required /></label>
                 <label>Address<textarea rows={2} value={booking.address} onChange={(e) => setBooking({ ...booking, address: e.target.value })} required /></label>
                 <label>Preferred time<input value={booking.preferredTime} onChange={(e) => setBooking({ ...booking, preferredTime: e.target.value })} placeholder="Tomorrow 10am" /></label>
                 <div className="rr-actions">
@@ -620,11 +648,11 @@ export function HomeHelpPage({ api, auth, lang, notify, loadAll }) {
               <div className="rr-booking-item" key={b.id}>
                 <div className="rr-card-top"><strong>{b.listingTitle || b.listingId}</strong><Badge tone={b.status === "COMPLETED" ? "teal" : "navy"}>{b.status}</Badge></div>
                 <p className="rr-muted">{b.issue} · {money(b.estimatedPkrMin)}–{money(b.estimatedPkrMax)}</p>
-                {(b.status === "REQUESTED" || b.status === "ACCEPTED") && (
+                {auth.token && (b.status === "REQUESTED" || b.status === "ACCEPTED") && (
                   <Button tone="outline" reduceMotion onClick={() => cancelBooking(b.id)}>Cancel</Button>
                 )}
               </div>
-            )) : <p className="rr-muted">Sign in to track your bookings, or book an approved provider from the directory.</p>}
+            )) : <p className="rr-muted">No bookings yet. Book an approved provider above — then track it here with the email you booked with (or sign in).</p>}
           </Card>
 
           <Card>
@@ -633,7 +661,7 @@ export function HomeHelpPage({ api, auth, lang, notify, loadAll }) {
               <label>Category<select value={category} onChange={(e) => setCategory(e.target.value)}>
                 {CATEGORIES.map((c) => <option value={c} key={c}>{c}</option>)}
               </select></label>
-              <label>Area<input value={areaFilter} placeholder="Sector A" onChange={(e) => setAreaFilter(e.target.value)} /></label>
+              <label>Area<input value={areaFilter} placeholder="Any area" onChange={(e) => setAreaFilter(e.target.value)} /></label>
             </div>
             <div className="rr-brands">
               {listings.map((l) => <ProviderCard key={l.id} listing={l} onBook={chooseProvider} />)}
@@ -770,7 +798,7 @@ export function ProviderPortalPage({ api, auth, hasPermission, notify, loadAll, 
                 <label>Category<select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
                   {CATEGORIES.filter((c) => c !== "ALL").map((c) => <option value={c} key={c}>{c}</option>)}
                 </select></label>
-                <label>Service area<input value={form.area} placeholder="Sector A & C" onChange={(e) => setForm({ ...form, area: e.target.value })} required /></label>
+                <label>Service area<input value={form.area} placeholder="e.g. Sector A & C" onChange={(e) => setForm({ ...form, area: e.target.value })} required /></label>
               </div>
               <label>Listing title<input value={form.title} placeholder="Tap, mixer & pipe repair" onChange={(e) => setForm({ ...form, title: e.target.value })} required /></label>
               <label>Description<textarea rows={3} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} required /></label>
@@ -910,7 +938,7 @@ export function AiDrawers({ open, onClose, api, auth, lang, notify, loadAll, red
         const r = Math.random() * 16 | 0;
         return (c === "x" ? r : (r & 3 | 8)).toString(16);
       });
-      const area = String(listing.area || "Sector A");
+      const area = String(listing.area || "Unspecified");
       const landmark = String(aiSlots.landmark || "").trim();
       const issue = String(lastProblemRef.current || aiPlan?.diagnosis || listing.title || "Home service request").trim().slice(0, 600);
       const out = await api("/api/home/requests", {
@@ -943,7 +971,7 @@ export function AiDrawers({ open, onClose, api, auth, lang, notify, loadAll, red
       const out = await api("/api/requests", {
         method: "POST",
         body: JSON.stringify({
-          location: String(s.landmark || "Nearby landmark"), area: s.sector || "Sector A",
+          location: String(s.landmark || "Nearby landmark"), area: s.sector || "Unspecified",
           householdSize: Number(s.householdSize || 1), need: mappedNeed,
           medical: mappedNeed === "MEDICAL", children: Boolean(s.childrenFlag), elderly: Boolean(s.elderlyFlag),
           notes: extraNote

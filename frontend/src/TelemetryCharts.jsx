@@ -115,7 +115,7 @@ export function NeedsDonut({ requests = [], reduceMotion = false }) {
 
           <circle cx={cx} cy={cy} r="52" fill="#0C1628" stroke="rgba(234,214,183,0.16)" strokeWidth="1.5" />
           <text x={cx} y={cy - 6} textAnchor="middle" fill="#F7EBD6" fontSize="34" fontWeight="800"
-            fontFamily="Martian Mono, monospace">
+            fontFamily="JetBrains Mono, monospace">
             {total}
           </text>
           <text x={cx} y={cy + 14} textAnchor="middle" fill="#90A0BE" fontSize="10" letterSpacing="0.16em">
@@ -207,7 +207,7 @@ export function SectorPressureChart({ requests = [], severity = 0, reduceMotion 
                   <rect x={padL} y={y - 8} width={plotW} height={16}
                     fill={active ? "rgba(255,122,104,0.12)" : "transparent"} rx="4" />
                   <text x={padL - 8} y={y + 4} textAnchor="end" fill={active ? "#FF9A8B" : "#6C7C99"}
-                    fontSize="9" fontFamily="Martian Mono, monospace">
+                    fontSize="9" fontFamily="JetBrains Mono, monospace">
                     SEV{s}
                   </text>
                 </g>
@@ -253,7 +253,7 @@ export function SectorPressureChart({ requests = [], severity = 0, reduceMotion 
                 <text x={gx} y={h - 18} textAnchor="middle" fill="#9EB0CE" fontSize="11"
                   fontWeight="700">{d.name}</text>
                 <text x={gx} y={h - 5} textAnchor="middle" fill="#6C7C99" fontSize="9"
-                  fontFamily="Martian Mono, monospace">{d.total} · {d.critical} crit</text>
+                  fontFamily="JetBrains Mono, monospace">{d.total} · {d.critical} crit</text>
               </g>
             );
           })}
@@ -300,7 +300,7 @@ function CapacityArc({ id, ratio, colorA, colorB, label, caption, still }) {
             transition={{ duration: 1, ease: EASE }} />
         )}
         <text x={cx} y={cy - 10} textAnchor="middle" fill="#F7EBD6" fontSize="24" fontWeight="800"
-          fontFamily="Martian Mono, monospace">{pct}%</text>
+          fontFamily="JetBrains Mono, monospace">{pct}%</text>
         <text x={cx} y={cy + 10} textAnchor="middle" fill="#9EB0CE" fontSize="11">{label}</text>
       </svg>
       <span className="cap-caption">{caption}</span>

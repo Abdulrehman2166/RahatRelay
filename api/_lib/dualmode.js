@@ -86,11 +86,11 @@ export function resolveLanguage(requested, text) {
 }
 
 const CATEGORY_WORDS = {
-  ELECTRICAL: ["electric", "electrical", "light", "bulb", "fan", "socket", "switch", "wire", "wiring", "breaker", "fuse", "power", "short", "spark", "بجلی", "لائٹ", "پنکھا", "ساکٹ", "سوئچ", "تار", "فیوز", "bijli", "pankha", "taar", "fan", "bulb", "socket", "switch", "fuse"],
-  PLUMBING: ["tap", "faucet", "pipe", "leak", "water", "sink", "drain", "motor", "pump", "shower", "نل", "ٹونٹی", "پائپ", "پانی", "لیک", "نالا", "موٹر", "ٹپک", "nap", "nal", "nalka", "tonti", "tapak", "tipta", "pani", "paani", "pipe", "leak", "nalla", "motar", "motor"],
+  ELECTRICAL: ["electric", "electrical", "light", "bulb", "fan", "socket", "switch", "wire", "wiring", "breaker", "mcb", "fuse", "power", "short", "spark", "ups", "inverter", "voltage", "stabilizer", "بجلی", "لائٹ", "پنکھا", "ساکٹ", "سوئچ", "تار", "فیوز", "bijli", "pankha", "taar", "fan", "bulb", "socket", "switch", "fuse", "ups", "inverter"],
+  PLUMBING: ["tap", "faucet", "pipe", "leak", "water", "sink", "drain", "motor", "pump", "booster", "shower", "نل", "ٹونٹی", "پائپ", "پانی", "لیک", "نالا", "موٹر", "ٹپک", "nap", "nal", "nalka", "tonti", "tapak", "tipta", "pani", "paani", "pipe", "leak", "nalla", "motar", "motor", "pump"],
   SANITARY: ["toilet", "commode", "flush", "sewer", "septic", "sanitary", "garbage", "waste", "bathroom", "washroom", "smell", "ٹوائلٹ", "کمود", "فلش", "سیور", "گندا", "صفائی", "بیت الخلا", "بدبو", "toilet", "commode", "flush", "sewer", "ganda", "safai", "badbu"],
   APPLIANCE: ["fridge", "refrigerator", "washing machine", "washer", "air conditioner", "ac", "geyser", "water heater", "heater", "microwave", "oven", "tv", "freezer", "فریج", "واشنگ", "اے سی", "گیزر", "ہیٹر", "چولہا", "fridge", "washing", "geyser", "heater", "chulha"],
-  CIVIL: ["wall", "crack", "plaster", "tile", "paint", "roof", "ceiling", "concrete", "floor", "دیوار", "درار", "چھت", "پلستر", "ٹائل", "پینٹ", "سیمنٹ", "deewar", "darar", "seelan", "chhat", "tile", "paint"],
+  CIVIL: ["wall", "crack", "plaster", "tile", "paint", "roof", "ceiling", "concrete", "floor", "door", "lock", "hinge", "wood", "carpenter", "دیوار", "درار", "چھت", "پلستر", "ٹائل", "پینٹ", "سیمنٹ", "دراز", "تالا", "deewar", "darar", "seelan", "chhat", "tile", "paint", "door", "lock"],
   CLEANING: ["clean", "cleaning", "dust", "mold", "mould", "pest", "insect", "cockroach", "termite", "صفائی", "گندگی", "کیڑے", "دھول", "پھپھوندی", "safai", "keere", "phaphundi", "dust", "mold"]
 };
 
@@ -132,7 +132,7 @@ const SAFE_WARNING = T(
 
 const TOPICS = {
   ELECTRICAL_SOCKET: {
-    match: ["socket", "switch", "fuse", "outlet", "ساکٹ", "سوئچ", "فیوز", "socket", "switch", "fuse"],
+    match: ["socket", "switch", "fuse", "outlet", "breaker", "mcb", "ups", "inverter", "trip", "ساکٹ", "سوئچ", "فیوز", "socket", "switch", "fuse", "breaker"],
     title: T("Faulty socket, switch or tripping fuse", "خراب ساکٹ، سوئچ یا اُڑتا ہوا فیوز", "Kharab socket, switch ya urta hua fuse"),
     diagnosis: T("A loose connection or worn socket overheats and trips the fuse. Only low-risk replacement is safe at home.",
       "ڈھیلا کنکشن یا پرانا ساکٹ گرم ہو کر فیوز اُڑاتا ہے۔ گھر پر صرف کم خطرے والی تبدیلی محفوظ ہے۔",
@@ -227,7 +227,7 @@ const TOPICS = {
     laborMin: 800, laborMax: 1600
   },
   PLUMB_PIPE_LEAK: {
-    match: ["pipe", "joint", "leak", "پائپ", "لیک", "joint", "pipe"],
+    match: ["pipe", "joint", "leak", "motor", "pump", "booster", "پائپ", "لیک", "موٹر", "joint", "pipe", "motor", "pump"],
     title: T("Small pipe joint leak", "پائپ کے جوڑ سے چھوٹا لیک", "Pipe joint se chhota leak"),
     diagnosis: T("A dripping joint can often be resealed with PTFE tape or a clamp; a split pipe needs a plumber.",
       "جوڑ سے ٹپتا پانی اکثر PTFE ٹیپ یا کلیمپ سے بند ہو جاتا ہے؛ پھٹے پائپ کے لیے plumber چاہیے۔",
@@ -342,7 +342,7 @@ const TOPICS = {
     laborMin: 1000, laborMax: 2200
   },
   CIVIL_MINOR_REPAIR: {
-    match: ["wall", "crack", "plaster", "tile", "paint", "roof", "ceiling", "دیوار", "درار", "پلستر", "ٹائل", "پینٹ", "deewar", "chhat"],
+    match: ["wall", "crack", "plaster", "tile", "paint", "roof", "ceiling", "door", "lock", "hinge", "wood", "دیوار", "درار", "پلستر", "ٹائل", "پینٹ", "دراز", "تالا", "deewar", "chhat", "door", "lock"],
     title: T("Small wall crack or paint touch-up", "دیوار کی چھوٹی درار یا پینٹ کی مرمت", "Wall ki chhoti darar ya paint touch-up"),
     diagnosis: T("Hairline shrinkage cracks and damp patches can be patched; wide or growing cracks need a structural check.",
       "باریک درار اور نم کے دھبے پیچ کیے جا سکتے ہیں؛ چوڑی یا بڑھتی درار کے لیے ماہر کی جانچ ضروری ہے۔",
@@ -417,6 +417,9 @@ const TOPICS = {
   }
 };
 
+/** Topics that must never be attempted DIY — heating/gas appliances need a qualified technician. */
+const PROFESSIONAL_TOPICS = new Set(["APPLIANCE_HEATER"]);
+
 function pickTopic(issue, category) {
   const lower = String(issue ?? "").toLowerCase();
   let best = null, bestScore = 0;
@@ -461,6 +464,7 @@ export function homeBookingRowToJson(row) {
     providerName: row.provider_name || "",
     customerName: row.customer_name,
     customerPhone: row.customer_phone,
+    customerEmail: row.customer_email || "",
     issue: row.issue,
     address: row.address,
     preferredTime: row.preferred_time || "",
@@ -514,6 +518,7 @@ export async function buildAdvice(db, issue, requestedCategory, requestedLanguag
   }
 
   const topic = TOPICS[key] || TOPICS.GENERAL_HOME;
+  const diyAllowed = !PROFESSIONAL_TOPICS.has(key);
   const partsMin = topic.parts.reduce((s, p) => s + p.minPkr, 0);
   const partsMax = topic.parts.reduce((s, p) => s + p.maxPkr, 0);
   const approved = (await db.queryAll("SELECT * FROM service_listings WHERE status='APPROVED' ORDER BY pkr_min ASC"))
@@ -522,9 +527,9 @@ export async function buildAdvice(db, issue, requestedCategory, requestedLanguag
   const matched = (same.length ? same : approved).slice(0, 3);
 
   return {
-    language, category, topic: key, diyAllowed: true, safetyLevel: "DIY_SAFE",
+    language, category, topic: key, diyAllowed, safetyLevel: diyAllowed ? "DIY_SAFE" : "CALL_PROFESSIONAL",
     title: txt(topic.title, language),
-    warning: txt(SAFE_WARNING, language),
+    warning: txt(diyAllowed ? SAFE_WARNING : SAFETY_WARNING, language),
     diagnosis: txt(topic.diagnosis, language),
     steps: topic.steps.map((s) => ({ text: txt(s, language) })),
     parts: topic.parts.map((p) => ({ name: txt(p.name, language), qty: p.qty, pkrMin: p.minPkr, pkrMax: p.maxPkr })),
@@ -804,28 +809,38 @@ export async function handleDualModeApi({ db, method, path, query, body, auth, o
         rows = await db.queryAll(
           "SELECT h.*, l.title AS listing_title, l.provider_username, l.provider_name FROM home_service_requests h " +
           "LEFT JOIN service_listings l ON l.id=h.listing_id " +
-          "WHERE h.customer_username=? OR h.customer_phone=? ORDER BY h.created_at DESC",
-          [auth.username, auth.username]
+          "WHERE h.customer_username=? OR h.customer_phone=? OR (h.customer_email<>'' AND LOWER(h.customer_email)=LOWER(?)) ORDER BY h.created_at DESC",
+          [auth.username, auth.username, auth.username]
         );
       } else {
-        return err(401, "Sign in to view bookings.");
+        // Guests can track their own bookings with the email they booked with.
+        const email = String(query.get("email") || "").trim().toLowerCase();
+        if (!email) return err(401, "Sign in, or provide the email you booked with, to view bookings.");
+        rows = await db.queryAll(
+          "SELECT h.*, l.title AS listing_title, l.provider_username, l.provider_name FROM home_service_requests h " +
+          "LEFT JOIN service_listings l ON l.id=h.listing_id " +
+          "WHERE h.customer_email<>'' AND LOWER(h.customer_email)=LOWER(?) ORDER BY h.created_at DESC",
+          [email]
+        );
       }
       return json(200, { items: rows.map(homeBookingRowToJson) });
     }
     if (upper === "POST") {
-      // Guest or signed-in residents can book; idempotent on client UUID.
-      const id = String(body.id ?? "").trim();
+      // Guest or signed-in residents can book; idempotent on the client UUID.
+      const id = String(body.id ?? body.idempotencyKey ?? "").trim();
       if (!UUID_RE.test(id)) return err(400, "A valid booking id (UUID) is required.");
       const listingId = String(body.listingId ?? "").trim();
       const issue = String(body.issue ?? "").trim();
       const customerName = String(body.customerName ?? "").trim();
       const customerPhone = String(body.customerPhone ?? "").trim();
+      const customerEmail = String(body.customerEmail ?? "").trim().toLowerCase();
       const address = String(body.address ?? "").trim();
       const preferredTime = String(body.preferredTime ?? "").trim();
       if (!listingId || issue.length < 3 || customerName.length < 2 || address.length < 3) {
         return err(400, "Listing, issue, name and address are required.");
       }
       if (!/^\+?[1-9][0-9\s()-]{6,18}$/.test(customerPhone)) return err(400, "Enter a valid contact phone number.");
+      if (customerEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(customerEmail)) return err(400, "Enter a valid email address.");
       if (preferredTime.length > 80) return err(400, "Preferred time is too long.");
       try {
         const out = await db.transaction(async (tx) => {
@@ -834,10 +849,10 @@ export async function handleDualModeApi({ db, method, path, query, body, auth, o
           const listing = await tx.queryOne("SELECT * FROM service_listings WHERE id=? AND status='APPROVED'", [listingId]);
           if (!listing) throw Object.assign(new Error("Approved provider not found."), { status: 404 });
           const inserted = await tx.execute(
-            "INSERT INTO home_service_requests(id,listing_id,customer_username,customer_name,customer_phone,issue,address,preferred_time,estimated_pkr_min,estimated_pkr_max,status,created_at) " +
-            "SELECT ?,?,?,?,?,?,?,?,?,?,'REQUESTED',? WHERE NOT EXISTS (" +
+            "INSERT INTO home_service_requests(id,listing_id,customer_username,customer_name,customer_phone,customer_email,issue,address,preferred_time,estimated_pkr_min,estimated_pkr_max,status,created_at) " +
+            "SELECT ?,?,?,?,?,?,?,?,?,?,?,'REQUESTED',? WHERE NOT EXISTS (" +
             "SELECT 1 FROM home_service_requests WHERE listing_id=? AND status IN ('REQUESTED','ACCEPTED'))",
-            [id, listingId, auth?.username || "guest", customerName, customerPhone, issue, address, preferredTime,
+            [id, listingId, auth?.username || "guest", customerName, customerPhone, customerEmail, issue, address, preferredTime,
               listing.pkr_min, listing.pkr_max, nowIso, listingId]
           );
           if (inserted.changes !== 1) {

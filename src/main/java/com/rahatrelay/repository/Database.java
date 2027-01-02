@@ -51,6 +51,7 @@ public class Database {
             applyMigration(c, 4, this::migrateRequestTriage);
             applyMigration(c, 5, this::migrateHomeServices);
             applyMigration(c, 6, this::addPerformanceIndexes);
+            applyMigration(c, 7, this::migrateRequestPrivacy);
             c.commit();
         } catch (SQLException e) {
             throw new StorageException("Could not initialize database", e);
@@ -211,6 +212,11 @@ public class Database {
         ensureColumn(c, "requests", "source", "TEXT NOT NULL DEFAULT 'WEB'");
     }
 
+    /** Nullable private-tracking contact so residents/guests can find only their own ticket. */
+    private void migrateRequestPrivacy(Connection c) throws SQLException {
+        ensureColumn(c, "requests", "email", "TEXT");
+    }
+
     private void migrateHomeServices(Connection c) throws SQLException {
         try (Statement st = c.createStatement()) {
             st.executeUpdate("CREATE TABLE IF NOT EXISTS service_listings (" +
@@ -245,8 +251,11 @@ public class Database {
                     "created_at TEXT NOT NULL," +
                     "accepted_at TEXT," +
                     "completed_at TEXT," +
+                    "customer_email TEXT NOT NULL DEFAULT ''," +
                     "organization_id TEXT NOT NULL DEFAULT 'demo-org'," +
                     "district_id TEXT NOT NULL DEFAULT 'demo-district')");
+            // Legacy databases created before private booking tracking may lack the column.
+            ensureColumn(c, "home_service_requests", "customer_email", "TEXT NOT NULL DEFAULT ''");
             st.executeUpdate("CREATE INDEX IF NOT EXISTS listings_status_cat_idx ON service_listings(status,category)");
             st.executeUpdate("CREATE INDEX IF NOT EXISTS listings_provider_idx ON service_listings(provider_username)");
             st.executeUpdate("CREATE INDEX IF NOT EXISTS home_reqs_listing_status_idx ON home_service_requests(listing_id,status)");

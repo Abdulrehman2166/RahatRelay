@@ -135,11 +135,13 @@ export function inferSectorFromPoint(x, y) {
   return "Sector D";
 }
 
-export function inferSectorFromPlace(placeText, fallbackArea = "Sector A") {
+export function inferSectorFromPlace(placeText, fallbackArea = "") {
   const text = String(placeText || "").toUpperCase();
   const match = text.match(/SECTOR\s*([ABCD])\b/);
   if (match) return `Sector ${match[1]}`;
-  return fallbackArea || "Sector A";
+  // Never invent a sector: keep the caller's area (which may be empty so the
+  // citizen explicitly chooses), rather than silently defaulting to "Sector A".
+  return fallbackArea || "";
 }
 
 export function formatGpsLocation(lat, lng, accuracyMeters, placeName = "") {

@@ -55,7 +55,7 @@ class DatabaseMigrationTest {
             }
             try (var migrations = st.executeQuery("SELECT COUNT(*) FROM schema_migrations")) {
                 assertTrue(migrations.next());
-                assertEquals(6, migrations.getInt(1));
+                assertEquals(7, migrations.getInt(1));
             }
             try (var tables = st.executeQuery(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('service_listings','home_service_requests')")) {

@@ -55,6 +55,8 @@ import auditIllustration from "./assets/images/activity-record.jpg";
 
 const OUTBOX_KEY = "rahatrelay_outbox_v1";
 const LAST_TICKET_KEY = "rr_last_ticket_id";
+const RECENT_TICKETS_KEY = "rr_recent_ticket_ids";
+const MY_EMAIL_KEY = "rr_my_email";
 const API_BASE_KEY = "rr_api_base";
 
 function normalizeApiBase(raw) {
@@ -104,12 +106,17 @@ const SEVERITY = {
 const INITIAL_REQUEST = {
   location: "",
   householdSize: 4,
-  area: "Sector A",
+  // No silent default: the citizen must see an explicit area (or use GPS). The
+  // old "Sector A" default silently overwrote every location they typed.
+  area: "",
   need: "RESCUE",
   medical: false,
   children: false,
   elderly: false,
-  notes: ""
+  notes: "",
+  // Private tracking contact. Guards the ticket so only its owner (or dispatch
+  // staff) can look it up — never the whole public queue of strangers.
+  email: ""
 };
 const SMS_SAMPLE = "RR#GULSHAN#5#MED,KID#NEED_WATER";
 
@@ -193,6 +200,28 @@ export default function App() {
   const [lastTicketId, setLastTicketId] = useState(
     () => localStorage.getItem(LAST_TICKET_KEY) || ""
   );
+  // Every ticket the person submitted from this device, newest first. The
+  // tracker prefers these over any random ticket from the shared queue.
+  const [recentTicketIds, setRecentTicketIds] = useState(() => {
+    try {
+      const raw = localStorage.getItem(RECENT_TICKETS_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      const list = Array.isArray(parsed) ? parsed.filter((item) => typeof item === "string" && item) : [];
+      const stored = localStorage.getItem(LAST_TICKET_KEY);
+      if (stored && !list.includes(stored)) list.unshift(stored);
+      return list.slice(0, 8);
+    } catch {
+      return [];
+    }
+  });
+  const [ticketSearch, setTicketSearch] = useState("");
+  const [ticketSearchNotice, setTicketSearchNotice] = useState(null);
+  // The email this device last submitted a flood request with. Used to scope
+  // the private tracker lookup so a resident only ever sees their own tickets.
+  const [myEmail, setMyEmail] = useState(() => localStorage.getItem(MY_EMAIL_KEY) || "");
+  const myEmailRef = useRef(myEmail);
+  const [refreshing, setRefreshing] = useState(false);
+  const [lastUpdated, setLastUpdated] = useState(0);
   const [toasts, setToasts] = useState([]);
   const [commandOpen, setCommandOpen] = useState(false);
   const [ledgerSweep, setLedgerSweep] = useState(null);
@@ -232,7 +261,6 @@ export default function App() {
   const [backendInput, setBackendInput] = useState(
     () => normalizeApiBase(localStorage.getItem(API_BASE_KEY) || import.meta.env.VITE_API_BASE_URL || "")
   );
-  const [dbHealth, setDbHealth] = useState(null);
   const [connectionNotice, setConnectionNotice] = useState(null);
   const [lang, setLang] = useState(() => (localStorage.getItem("rr_lang") === "ur" ? "ur" : "en"));
   const [routePlan, setRoutePlan] = useState(null);
@@ -242,7 +270,6 @@ export default function App() {
   const [drawer, setDrawer] = useState(null);
   const recognitionRef = useRef(null);
   const authTokenRef = useRef(auth.token);
-  const requestSnapshotRef = useRef(null);
   const slaAlertRef = useRef(0);
   authTokenRef.current = auth.token;
   // Motion follows the operating system / browser "reduce motion" setting only.
@@ -329,6 +356,19 @@ export default function App() {
     setToasts((current) => dismissToast(current, id));
   }, []);
 
+  // Remember the exact ticket the person just created/opened so the tracker and
+  // Rescue Pass always show THEIR request first — never a random demo ticket.
+  const recordTicketId = useCallback((rawId) => {
+    const id = String(rawId || "").trim();
+    if (!id) return;
+    setLastTicketId(id);
+    setRecentTicketIds((current) => {
+      const next = [id, ...current.filter((item) => item !== id)].slice(0, 8);
+      try { localStorage.setItem(RECENT_TICKETS_KEY, JSON.stringify(next)); } catch {}
+      return next;
+    });
+  }, []);
+
   // Runs an async action while marking its button as busy (guards double-clicks).
   const runBusy = useCallback(async (key, task) => {
     setBusy((current) => ({ ...current, [key]: true }));
@@ -343,57 +383,23 @@ export default function App() {
     }
   }, []);
 
-  // Diff the freshly-loaded queue against the previous snapshot and toast real
-  // state changes (new requests, assignments, completions). Never blocks SSE.
-  const announceChanges = useCallback((nextRequests) => {
-    const previous = requestSnapshotRef.current;
-    const snapshot = new Map();
-    nextRequests.forEach((request) => snapshot.set(request.id, request.status));
-    if (!previous) {
-      requestSnapshotRef.current = snapshot;
-      return;
-    }
-    let newIncoming = 0;
-    let assigned = 0;
-    let completed = 0;
-    let firstId = "";
-    nextRequests.forEach((request) => {
-      const before = previous.get(request.id);
-      if (before === undefined) {
-        if (request.status === "PENDING") {
-          newIncoming += 1;
-          if (!firstId) firstId = request.id;
-        }
-      } else if (before !== request.status) {
-        if (request.status === "ASSIGNED") assigned += 1;
-        else if (request.status === "COMPLETED") completed += 1;
-      }
-    });
-    requestSnapshotRef.current = snapshot;
-    if (newIncoming === 1) {
-      const match = nextRequests.find((request) => request.id === firstId);
-      notify(`New request ${shortId(firstId)} · ${match?.area || "field"}`, "warning", {
-        title: "Incoming request",
-        action: { label: "View", page: "command" }
-      });
-    } else if (newIncoming > 1) {
-      notify(`${newIncoming} new requests received`, "warning", {
-        title: "Incoming requests",
-        action: { label: "View", page: "command" }
-      });
-    }
-    if (assigned) notify(`${assigned} ticket(s) assigned to teams`, "success", { title: "Dispatch updated" });
-    if (completed) notify(`${completed} ticket(s) completed`, "success", { title: "Ticket closed" });
-  }, [notify]);
-
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
+      // Privacy: only dispatch staff read the full queue. Everyone else fetches
+      // ONLY their own tickets, scoped by the email they submitted with.
+      const isStaff = canViewPage("command");
+      const mineEmail = myEmailRef.current;
+      const requestsUrl = isStaff
+        ? "/api/requests"
+        : (mineEmail ? `/api/requests?email=${encodeURIComponent(mineEmail)}` : null);
+      // Teams/fleet and the audit trail are staff-only now; a 403 here must not
+      // break the whole desk for residents and guests.
       const [requestData, resourceData, donationData, auditData] = await Promise.all([
-        api("/api/requests"),
-        api("/api/resources"),
-        api("/api/donations"),
-        api("/api/audit")
+        requestsUrl ? api(requestsUrl) : Promise.resolve({ items: [] }),
+        api("/api/resources").catch(() => ({ items: [] })),
+        api("/api/donations").catch(() => ({ items: [] })),
+        api("/api/audit").catch(() => ({ items: [] }))
       ]);
       const serverRequests = (requestData.items || []).map((request) => ({
         ...request,
@@ -419,8 +425,8 @@ export default function App() {
       setResources(resourceData.items || []);
       setDonations(donationData.items || []);
       setAudit(auditData.items || []);
+      setLastUpdated(Date.now());
       setLoadError("");
-      announceChanges(combinedRequests);
       return combinedRequests;
     } catch (error) {
       setLoadError(`Could not load the local response desk: ${error.message}`);
@@ -428,7 +434,21 @@ export default function App() {
     } finally {
       setLoading(false);
     }
-  }, [api, announceChanges]);
+  }, [api, canViewPage]);
+
+  // Manual "Refresh" used across Track Request, the resident desk and the
+  // activity log. Shows a spinner on the button and re-fetches every feed.
+  const refreshAll = useCallback(async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      await loadAll();
+    } catch {
+      /* loadError already surfaced by loadAll */
+    } finally {
+      setRefreshing(false);
+    }
+  }, [loadAll, refreshing]);
 
   const refreshSurgeStatus = useCallback(async () => {
     if (!canRunSurge) return;
@@ -452,7 +472,6 @@ export default function App() {
         ]);
         if (!active) return;
         if (health) {
-          setDbHealth(health);
           setLive(true);
         }
         if (health && health.sseSupported === false) {
@@ -561,6 +580,13 @@ export default function App() {
   }, [lastTicketId]);
 
   useEffect(() => {
+    myEmailRef.current = myEmail;
+    try {
+      if (myEmail) localStorage.setItem(MY_EMAIL_KEY, myEmail);
+    } catch {}
+  }, [myEmail]);
+
+  useEffect(() => {
     try { localStorage.setItem("rr_lang", lang); } catch {}
     // Whole-project bilingual & RTL: set the document language and direction
     // once so every page, drawer, form, dialog and toast inherits them.
@@ -629,10 +655,10 @@ export default function App() {
 
   useEffect(() => {
     const fonts = [
-      ["Fraunces", '16px "Fraunces"', "BESbswy"],
-      ["Bricolage Grotesque", '16px "Bricolage Grotesque"', "BESbswy"],
-      ["Martian Mono", '16px "Martian Mono"', "0123456789"],
-      ["Noto Nastaliq Urdu", '16px "Noto Nastaliq Urdu"', "اردو"]
+      ["Plus Jakarta Sans", '16px "Plus Jakarta Sans"', "BESbswy"],
+      ["Inter", '16px "Inter"', "BESbswy"],
+      ["JetBrains Mono", '16px "JetBrains Mono"', "0123456789"],
+      ["Noto Naskh Arabic", '16px "Noto Naskh Arabic"', "اردو"]
     ];
     fonts.forEach(async ([, query, sample]) => {
       try { await document.fonts.load(query, sample); } catch { /* fallback fonts remain available */ }
@@ -661,15 +687,31 @@ export default function App() {
       Number(right.priorityScore || 0) - Number(left.priorityScore || 0) ||
       new Date(left.createdAt) - new Date(right.createdAt)
     ), [requests, statusFilter]);
+  // The ticket the person actually cares about: their explicitly selected one,
+  // then any of their recently-submitted tickets, then NOTHING. It must never
+  // silently fall back to an unrelated ticket from the shared queue.
   const latestTicket = useMemo(() => {
-    if (lastTicketId) {
-      const match = requests.find((request) => request.id === lastTicketId);
+    const findById = (id) => (id ? requests.find((request) => request.id === id) : undefined);
+    const direct = findById(lastTicketId);
+    if (direct) return direct;
+    for (const id of recentTicketIds) {
+      const match = findById(id);
       if (match) return match;
     }
-    return [...requests].sort((left, right) =>
-      new Date(right.createdAt) - new Date(left.createdAt)
-    )[0] || null;
-  }, [lastTicketId, requests]);
+    return null;
+  }, [lastTicketId, recentTicketIds, requests]);
+
+  // Only THIS device's own tickets, in submission order — the resident desk must
+  // never present a stranger's request as "your waybills".
+  const myRecentRequests = useMemo(() => {
+    const own = [];
+    const seen = new Set();
+    recentTicketIds.forEach((id) => {
+      const match = requests.find((request) => request.id === id);
+      if (match && !seen.has(match.id)) { own.push(match); seen.add(match.id); }
+    });
+    return own;
+  }, [recentTicketIds, requests]);
 
   // QUEUED_OFFLINE rows mirror the outbox; count them once via outbox.length.
   const pendingCount = requests.filter((request) => request.status === "PENDING").length;
@@ -682,13 +724,12 @@ export default function App() {
     (total, donation) => total + Number(donation.totalBoxes || donation.remainingBoxes || 0),
     0
   );
-  const dbLabel = dbHealth?.database?.label || (live ? "Connected" : "Checking DB…");
 
   async function saveBackendConnection(event) {
     event.preventDefault();
     const trimmed = backendInput.trim().replace(/\/+$/, "");
     if (trimmed && !/^https?:\/\/[^/\s]+/i.test(trimmed)) {
-      setConnectionNotice({ tone: "error", text: "Enter a valid http:// or https:// server URL (or leave empty for built-in Vercel API)." });
+      setConnectionNotice({ tone: "error", text: "Enter a valid http:// or https:// server address, or leave it empty." });
       return;
     }
     try {
@@ -702,7 +743,7 @@ export default function App() {
       setApiBase(trimmed);
       setConnectionNotice({
         tone: "success",
-        text: trimmed ? `Switched backend target to ${trimmed}.` : t.common.resetDefaultApi
+        text: trimmed ? `Connected to ${trimmed}.` : t.common.resetDefaultApi
       });
       notify(t.common.backendUpdated);
     } catch (err) {
@@ -748,7 +789,7 @@ export default function App() {
     if (target.type === "page") {
       navigate(target.page);
     } else if (target.type === "ticket") {
-      setLastTicketId(target.id);
+      recordTicketId(target.id);
       navigate("tracker");
     } else if (target.type === "action") {
       if (target.action === "rahat-ai") setDrawer("ai");
@@ -771,8 +812,17 @@ export default function App() {
   }
 
   function handleToastAction(toast) {
-    const target = toast?.action?.page;
-    if (target && canViewPage(target)) navigate(target);
+    const action = toast?.action;
+    if (!action) {
+      dismissToastById(toast.id);
+      return;
+    }
+    // Selecting the exact ticket makes the destination page focus/highlight it.
+    if (action.ticketId) {
+      recordTicketId(action.ticketId);
+      if (action.page === "command") setAssignRequestId(action.ticketId);
+    }
+    if (action.page && canViewPage(action.page)) navigate(action.page);
     dismissToastById(toast.id);
   }
 
@@ -788,6 +838,7 @@ export default function App() {
 
   function queueLocalTicket(payload) {
     const queuedAt = new Date().toISOString();
+    if (payload.email) setMyEmail(String(payload.email).trim().toLowerCase());
     const alreadyQueued = outboxRef.current.some((item) => item.id === payload.id);
     if (!alreadyQueued) {
       persistOutbox([...outboxRef.current, { ...payload, queuedAt }]);
@@ -803,14 +854,16 @@ export default function App() {
           priorityScore: localScore.score,
           scoreBreakdown: localScore.scoreBreakdown
         }, ...current]);
-    setLastTicketId(payload.id);
+    recordTicketId(payload.id);
   }
 
   async function submitRequest(event) {
     event.preventDefault();
+    const email = String(requestForm.email || "").trim().toLowerCase();
     const payload = {
       id: createId(),
       ...requestForm,
+      email,
       location: requestForm.location.trim(),
       householdSize: Number(requestForm.householdSize),
       notes: requestForm.notes.trim()
@@ -823,6 +876,11 @@ export default function App() {
       setRequestNotice({ tone: "error", text: "Household size must be between 1 and 30." });
       return;
     }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+      setRequestNotice({ tone: "error", text: citizenDict.emailInvalid });
+      return;
+    }
+    setMyEmail(email);
 
     if (!online) {
       queueLocalTicket(payload);
@@ -837,10 +895,10 @@ export default function App() {
         method: "POST",
         body: JSON.stringify(payload)
       });
-      setLastTicketId(result.request.id);
-      setRequestNotice({ tone: "success", text: `Ticket created: ${result.request.id}. Priority ${result.request.priorityScore}/100.` });
+      recordTicketId(result.request.id);
+      setRequestNotice({ tone: "success", text: `Your request #${shortId(result.request.id)} has been sent to the RahatRelay Command Desk (Coordinator/Admin). Track it anytime using your email (${email}) and Ticket ID.` });
       setRequestForm(INITIAL_REQUEST);
-      notify("Request submitted to the local response desk.");
+      notify("Request sent to the RahatRelay Command Desk.");
       await loadAll();
       navigate("tracker");
     } catch (error) {
@@ -876,7 +934,7 @@ export default function App() {
         method: "POST",
         body: JSON.stringify({ id: payload.id, message: payload.smsPayload })
       });
-      setLastTicketId(response.request.id);
+      recordTicketId(response.request.id);
       setSmsNotice({ tone: "success", text: `Request created: ${response.request.id}.` });
       notify("Field SMS request created.");
       await loadAll();
@@ -902,6 +960,7 @@ export default function App() {
       return;
     }
     let synced = 0;
+    let firstSyncedId = "";
     const remaining = [];
     for (const item of outbox) {
       try {
@@ -914,12 +973,14 @@ export default function App() {
           await api("/api/requests", { method: "POST", body: JSON.stringify(item) });
         }
         synced += 1;
+        if (!firstSyncedId) firstSyncedId = item.id;
       } catch (error) {
-        if (error.status === 409 || /duplicate request id/i.test(error.message)) synced += 1;
+        if (error.status === 409 || /duplicate request id/i.test(error.message)) { synced += 1; if (!firstSyncedId) firstSyncedId = item.id; }
         else if (!isRetryableError(error)) { /* drop invalid 4xx item */ }
         else remaining.push(item);
       }
     }
+    if (firstSyncedId) recordTicketId(firstSyncedId);
     persistOutbox(remaining);
     notify(`${synced} request(s) synced; ${remaining.length} still waiting.`, remaining.length ? "warning" : "success");
     await loadAll();
@@ -1343,6 +1404,28 @@ export default function App() {
     });
   }, []);
 
+  // Let anyone paste/type a ticket ID and jump straight to it. Matches full IDs
+  // and the short 8-char codes shown around the UI.
+  function submitTicketSearch(event) {
+    if (event) event.preventDefault();
+    const query = ticketSearch.trim();
+    if (!query) {
+      setTicketSearchNotice({ tone: "warning", text: citizenDict.ticketSearchEmpty });
+      return;
+    }
+    const lower = query.toLowerCase();
+    const found = requests.find((request) => request.id === query)
+      || requests.find((request) => shortId(request.id).toLowerCase() === lower)
+      || requests.find((request) => request.id.toLowerCase().startsWith(lower));
+    if (!found) {
+      setTicketSearchNotice({ tone: "warning", text: citizenDict.ticketSearchMissing.replace("{id}", query) });
+      return;
+    }
+    recordTicketId(found.id);
+    setTicketSearch("");
+    setTicketSearchNotice({ tone: "success", text: citizenDict.ticketSearchFound.replace("{id}", shortId(found.id)) });
+  }
+
   const stopSpeechCapture = useCallback(() => {
     if (recognitionRef.current) {
       try { recognitionRef.current.stop(); } catch {}
@@ -1509,13 +1592,10 @@ export default function App() {
         </nav>
 
         <div className="sidebar-bottom">
-          <div className={`sidebar-connection ${live ? "connected" : ""}`} title={dbLabel}>
+          <div className={`sidebar-connection ${live ? "connected" : ""}`} title={live ? t.common.connected : t.common.offline}>
             <span className="connection-dot" />
-            <span>{live ? dbLabel : t.common.loading}</span>
+            <span>{live ? t.common.connected : t.common.loading}</span>
           </div>
-          <span className="sidebar-footnote">
-            {dbHealth?.database?.persistent ? t.common.persistentDb : t.common.serverlessDb}
-          </span>
         </div>
       </aside>
 
@@ -1684,8 +1764,9 @@ export default function App() {
                           }
                           onNotify={notify}
                         />
+                        <label className="field field-wide"><span>{citizenDict.emailLabel} <b>*</b></span><input type="email" required value={requestForm.email} placeholder={citizenDict.emailPlaceholder} autoComplete="email" onChange={(event) => setRequestForm({ ...requestForm, email: event.target.value })} /></label>
                         <label className="field"><span>{citizenDict.peopleLabel} <b>*</b></span><input type="number" min="1" max="30" value={requestForm.householdSize} required onChange={(event) => setRequestForm({ ...requestForm, householdSize: Number(event.target.value) })} /></label>
-                        <label className="field"><span>{citizenDict.areaLabel}</span><select value={requestForm.area} onChange={(event) => setRequestForm({ ...requestForm, area: event.target.value })}>{Object.entries(t.sectors).map(([area, label]) => <option key={area} value={area}>{label}</option>)}</select></label>
+                        <label className="field"><span>{citizenDict.areaLabel} <b>*</b></span><select value={requestForm.area} required onChange={(event) => setRequestForm({ ...requestForm, area: event.target.value })}><option value="" disabled>{citizenDict.areaPlaceholder}</option>{Object.entries(t.sectors).map(([area, label]) => <option key={area} value={area}>{label}</option>)}</select></label>
                         <label className="field field-wide"><span>{citizenDict.mainNeedLabel}</span><select value={requestForm.need} onChange={(event) => setRequestForm({ ...requestForm, need: event.target.value })}><option value="RESCUE">{citizenDict.needs.RESCUE}</option><option value="MEDICAL">{citizenDict.needs.MEDICAL}</option><option value="FOOD">{citizenDict.needs.FOOD}</option><option value="SHELTER">{citizenDict.needs.SHELTER}</option></select></label>
                         <fieldset className="field field-wide check-field">
                           <legend>{citizenDict.extraHelpLegend}</legend>
@@ -1711,12 +1792,12 @@ export default function App() {
                       </RescueLifeline>
                     </Card>
                     <Card>
-                      <div className="card-heading"><div><p className="eyebrow">{t.resident.yourWaybills}</p><h2>{citizenDict.recentHeading}</h2></div><Button tone="text" onClick={() => loadAll().catch(() => {})}>{citizenDict.refreshBtn}</Button></div>
+                      <div className="card-heading"><div><p className="eyebrow">{t.resident.yourWaybills}</p><h2>{citizenDict.recentHeading}</h2></div><Button tone="text" aria-busy={refreshing} disabled={refreshing} onClick={refreshAll}>{refreshing ? citizenDict.refreshingBtn : citizenDict.refreshBtn}</Button></div>
                       <div className="table-scroll">
                         <table><thead><tr><th>{t.resident.ticketCol}</th><th>{citizenDict.locationCol}</th><th>{citizenDict.needCol}</th><th>{citizenDict.priorityCol}</th><th>{citizenDict.statusCol}</th></tr></thead>
-                          <tbody>{requests.slice().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 8).map((request) => (
+                          <tbody>{myRecentRequests.slice(0, 8).map((request) => (
                             <tr key={request.id}><td className="mono">{shortId(request.id)}</td><td>{request.location}</td><td>{needText(request.need)}</td><td><ScoreBadge score={request.priorityScore} breakdown={request.scoreBreakdown} /></td><td><Badge tone="navy">{statusText(request.status)}</Badge></td></tr>
-                          ))}{!requests.length && <TableMessage columns={5}>{citizenDict.emptyTickets}</TableMessage>}</tbody>
+                          ))}{!myRecentRequests.length && <TableMessage columns={5}>{citizenDict.emptyTickets}</TableMessage>}</tbody>
                         </table>
                       </div>
                     </Card>
@@ -1738,6 +1819,39 @@ export default function App() {
               {page === "tracker" && (
                 <div className={`page-content ${lang === "ur" ? "citizen-rtl" : ""}`} dir={citizenDict.dir}>
                   <PageHeading eyebrow={citizenDict.trackerEyebrow} title={citizenDict.trackerTitle} description={citizenDict.trackerDesc} image={trackerIllustration} />
+                  <Card className="tracker-search-card">
+                    <form className="ticket-search" onSubmit={submitTicketSearch}>
+                      <label className="field">
+                        <span>{citizenDict.ticketSearchLabel}</span>
+                        <input
+                          value={ticketSearch}
+                          onChange={(event) => { setTicketSearch(event.target.value); setTicketSearchNotice(null); }}
+                          placeholder={citizenDict.ticketSearchPlaceholder}
+                          spellCheck="false"
+                          autoComplete="off"
+                        />
+                      </label>
+                      <Button type="submit">{citizenDict.ticketSearchBtn}</Button>
+                    </form>
+                    {ticketSearchNotice && <Message tone={ticketSearchNotice.tone}>{ticketSearchNotice.text}</Message>}
+                    {recentTicketIds.length > 0 && (
+                      <div className="ticket-recent">
+                        <span className="eyebrow">{citizenDict.ticketRecentLabel}</span>
+                        <div className="ticket-recent-row">
+                          {recentTicketIds.slice(0, 5).map((id) => (
+                            <button
+                              key={id}
+                              type="button"
+                              className={`ticket-chip ${currentTicket?.id === id ? "is-active" : ""}`}
+                              onClick={() => { recordTicketId(id); setTicketSearchNotice(null); }}
+                            >
+                              {shortId(id)}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </Card>
                   <Card className="tracker-card">
                     {!currentTicket ? (
                       <div className="empty-panel"><span className="empty-emblem">RR</span><h2>{citizenDict.trackerEmptyTitle}</h2><p>{citizenDict.trackerEmptyCopy}</p><Button onClick={goTo("resident")}>{citizenDict.requestHelpCta}</Button></div>
@@ -1745,11 +1859,12 @@ export default function App() {
                       <>
                         <div className="waybill-head"><div><span className="eyebrow">{citizenDict.ticketLabel}</span><strong className="waybill-id">{currentTicket.id}</strong></div><Badge tone="navy">{statusText(currentTicket.status)}</Badge></div>
                         <div className="waybill-facts">
-                          <div><span>{citizenDict.locationCol}</span><strong>{currentTicket.location}</strong></div>
+                          <div><span>{citizenDict.locationCol}</span><strong>{currentTicket.location || "—"}</strong></div>
+                          <div><span>{citizenDict.areaFactLabel}</span><strong>{sectorText(currentTicket.area)}</strong></div>
                           <div><span>{citizenDict.needCol}</span><strong>{citizenDict.needs[currentTicket.need] || needLabel(currentTicket.need)}</strong></div>
                           <div><span>{citizenDict.priorityCol}</span><ScoreBadge score={currentTicket.priorityScore} breakdown={currentTicket.scoreBreakdown} /></div>
                           <div><span>{citizenDict.statusCol}</span><strong>{statusText(currentTicket.status)}</strong></div>
-                          <div><span>{citizenDict.assignedTeamCol}</span><strong>{currentTicket.assignedResourceId || "—"}</strong></div>
+                          <div><span>{citizenDict.assignedTeamCol}</span><strong>{currentTicket.assignedResourceId ? citizenDict.teamAssignedValue : "—"}</strong></div>
                         </div>
                         <RescueTimeline
                           labels={citizenDict.steps}
@@ -1761,19 +1876,26 @@ export default function App() {
                         {(() => {
                           const gps = extractGpsCoords(`${currentTicket.location || ""} ${currentTicket.notes || ""}`);
                           return (
-                            <div className="button-row">
-                              <Button tone="outline" onClick={() => loadAll().catch(() => {})}>{citizenDict.refreshBtn}</Button>
-                              <Button tone="glass" onClick={() => openRescuePass(currentTicket)}>{citizenDict.viewPassBtn}</Button>
-                              {gps && (
-                                <a
-                                  className="button button-glass"
-                                  href={`https://www.openstreetmap.org/?mlat=${gps.lat}&mlon=${gps.lng}#map=16/${gps.lat}/${gps.lng}`}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                >
-                                  {t.tracker.openGps} ({gps.lat.toFixed(4)}, {gps.lng.toFixed(4)}) ↗
-                                </a>
-                              )}
+                            <div className="tracker-actions">
+                              <div className="button-row">
+                                <Button tone="outline" aria-busy={refreshing} disabled={refreshing} onClick={refreshAll}>
+                                  {refreshing ? <><span className="btn-spinner" aria-hidden="true" />{citizenDict.refreshingBtn}</> : citizenDict.refreshBtn}
+                                </Button>
+                                <Button tone="glass" onClick={() => openRescuePass(currentTicket)}>{citizenDict.viewPassBtn}</Button>
+                                {gps && (
+                                  <a
+                                    className="button button-glass"
+                                    href={`https://www.openstreetmap.org/?mlat=${gps.lat}&mlon=${gps.lng}#map=16/${gps.lat}/${gps.lng}`}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                  >
+                                    {t.tracker.openGps} ({gps.lat.toFixed(4)}, {gps.lng.toFixed(4)}) ↗
+                                  </a>
+                                )}
+                              </div>
+                              {lastUpdated ? (
+                                <span className="updated-stamp">{citizenDict.updatedJustNow} · {new Date(lastUpdated).toLocaleTimeString()}</span>
+                              ) : null}
                             </div>
                           );
                         })()}
@@ -2028,7 +2150,7 @@ export default function App() {
                         </tbody>
                       </table>
                     </div>
-                    {!canClaim && <Message tone="warning">{t.relief.signInPromptDesc}</Message>}
+                    {!canClaim && <Message tone="neutral">{isSignedIn ? t.relief.signInPromptDesc : t.relief.guestNote}</Message>}
                   </Card>
                 </div>
               )}
@@ -2107,14 +2229,9 @@ export default function App() {
                       <Card>
                         <div className="card-heading">
                           <div><p className="eyebrow">{t.account.dbEyebrow}</p><h2>{t.account.dbTitle}</h2></div>
-                          <Badge tone={dbHealth?.database?.persistent ? "green" : "amber"}>
-                            {dbHealth?.database?.label || (live ? t.common.connected : t.common.offline)}
+                          <Badge tone={live ? "green" : "amber"}>
+                            {live ? t.common.connected : t.common.offline}
                           </Badge>
-                        </div>
-                        <div className="session-facts">
-                          <div><span>{t.account.dbApiMode}</span><strong>{dbHealth?.mode === "java" ? t.common.javaApiMode : t.common.vercelApiMode}</strong></div>
-                          <div><span>{t.account.dbDriver}</span><strong>{dbHealth?.database?.driver || t.common.loading}</strong></div>
-                          <div><span>{t.account.dbPersistence}</span><strong>{dbHealth?.database?.persistent ? t.common.permanentDb : t.common.tempDbHint}</strong></div>
                         </div>
                         <form className="form-grid" onSubmit={saveBackendConnection}>
                           <label className="field field-wide">
@@ -2141,7 +2258,8 @@ export default function App() {
                 <div className="page-content">
                   <PageHeading eyebrow={t.logbook.eyebrow} title={t.logbook.title} description={t.logbook.desc} image={auditIllustration}>
                     <div className="button-row heading-actions">
-                      <ChamferButton variant="ghost" size="sm" reduceMotion={motionReduced} onClick={() => loadAll().catch(() => {})}>{t.logbook.refreshLogBtn}</ChamferButton>
+                      <ChamferButton variant="ghost" size="sm" reduceMotion={motionReduced} onClick={refreshAll}>{refreshing ? <><span className="btn-spinner" aria-hidden="true" />{t.logbook.refreshingLogBtn}</> : t.logbook.refreshLogBtn}</ChamferButton>
+                      {lastUpdated ? <span className="updated-stamp">{citizenDict.updatedJustNow} · {new Date(lastUpdated).toLocaleTimeString()}</span> : null}
                       <ChamferButton variant="primary" size="sm" reduceMotion={motionReduced} disabled={!canVerify} onClick={verifyLedger}>{t.logbook.verifyBtn}</ChamferButton>
                     </div>
                   </PageHeading>
@@ -2193,7 +2311,7 @@ export default function App() {
                         animate={{ opacity: 1, scale: 1, rotate: -8 }}
                         transition={motionReduced ? { duration: 0 } : { type: "spring", stiffness: 300, damping: 18, delay: Math.min(audit.length, 50) * 0.055 }}
                       >
-                        <span className="ledger-seal-ring" aria-hidden="true" />SHA-256 Verified ✓
+                        <span className="ledger-seal-ring" aria-hidden="true" />{t.logbook.verifiedTitle} ✓
                       </motion.div>
                     )}
                   </Card>
@@ -2300,7 +2418,7 @@ export default function App() {
       <AiDrawers open={drawer} onClose={() => setDrawer(null)} api={api} auth={auth}
         lang={lang} notify={notify} loadAll={loadAll} reduceMotion={reduceMotion} />
 
-      <ToastRail toasts={toasts} onDismiss={dismissToastById} onAction={handleToastAction} reduceMotion={motionReduced} />
+      {/* Toast popups disabled for a calmer, common-man UI. */}
 
       <CommandPalette open={commandOpen} items={paletteItems} onClose={() => setCommandOpen(false)} onSelect={handlePaletteSelect} reduceMotion={motionReduced} />
     </div>

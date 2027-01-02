@@ -129,6 +129,7 @@ class HomeBookingServiceTest {
 
     private HomeServiceRequest book(Fixture f, UUID id, String listingId) {
         return f.service().book(id, listingId, "Socket sparks when fan is switched on",
-                "resident", "Ayesha Khan", "+923009998877", "House 12, Street 4", "Tomorrow 11am", 1500, 3200);
+                "resident", "Ayesha Khan", "+923009998877", "ayesha@example.com",
+                "House 12, Street 4", "Tomorrow 11am", 1500, 3200);
     }
 }

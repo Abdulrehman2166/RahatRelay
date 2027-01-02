@@ -21,7 +21,8 @@ public record RescueRequest(
         String assignedResourceId,
         int storedPriorityScore,
         List<String> scoreBreakdown,
-        String source
+        String source,
+        String email
 ) {
     public RescueRequest {
         Objects.requireNonNull(id, "id");
@@ -32,6 +33,8 @@ public record RescueRequest(
         Objects.requireNonNull(createdAt, "createdAt");
         scoreBreakdown = List.copyOf(Objects.requireNonNull(scoreBreakdown, "scoreBreakdown"));
         Objects.requireNonNull(source, "source");
+        // Optional private-tracking contact; stored normalized (trimmed, lower-cased) or null.
+        email = (email == null || email.isBlank()) ? null : email.trim().toLowerCase(java.util.Locale.ROOT);
         if (location.isBlank()) throw new IllegalArgumentException("location required");
         if (householdSize < 1 || householdSize > 30) throw new IllegalArgumentException("householdSize 1-30");
         if (storedPriorityScore < 0 || storedPriorityScore > 100) {
@@ -43,7 +46,7 @@ public record RescueRequest(
                          boolean medical, boolean children, boolean elderly, String notes,
                          RequestStatus status, Instant createdAt, String assignedResourceId) {
         this(id, location, area, householdSize, need, medical, children, elderly, notes, status,
-                createdAt, assignedResourceId, 0, List.of(), "WEB");
+                createdAt, assignedResourceId, 0, List.of(), "WEB", null);
     }
 
     public int priorityScore(Instant now) {
@@ -60,11 +63,11 @@ public record RescueRequest(
 
     public RescueRequest withStatus(RequestStatus newStatus, String resourceId) {
         return new RescueRequest(id, location, area, householdSize, need, medical, children, elderly,
-                notes, newStatus, createdAt, resourceId, storedPriorityScore, scoreBreakdown, source);
+                notes, newStatus, createdAt, resourceId, storedPriorityScore, scoreBreakdown, source, email);
     }
 
     public RescueRequest withTriage(int score, List<String> breakdown) {
         return new RescueRequest(id, location, area, householdSize, need, medical, children, elderly,
-                notes, status, createdAt, assignedResourceId, score, breakdown, source);
+                notes, status, createdAt, assignedResourceId, score, breakdown, source, email);
     }
 }

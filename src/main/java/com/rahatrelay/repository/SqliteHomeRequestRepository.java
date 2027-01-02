@@ -20,13 +20,13 @@ public class SqliteHomeRequestRepository {
     public boolean insertIfNoActiveBooking(HomeServiceRequest r) {
         String sql = "INSERT INTO home_service_requests(id,listing_id,category,issue,customer_username," +
                 "customer_name,customer_phone,address,preferred_time,estimated_pkr_min,estimated_pkr_max," +
-                "status,provider_username,created_at,accepted_at,completed_at,organization_id,district_id) " +
-                "SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'demo-org','demo-district' " +
+                "status,provider_username,created_at,accepted_at,completed_at,customer_email,organization_id,district_id) " +
+                "SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'demo-org','demo-district' " +
                 "WHERE NOT EXISTS (SELECT 1 FROM home_service_requests " +
                 "  WHERE listing_id=? AND status IN ('REQUESTED','ACCEPTED'))";
         try (Connection c = db.connect(); PreparedStatement ps = c.prepareStatement(sql)) {
             bind(ps, r);
-            ps.setString(17, r.listingId());
+            ps.setString(18, r.listingId());
             return ps.executeUpdate() == 1;
         } catch (SQLException e) {
             throw new StorageException("Could not create home service booking", e);
@@ -36,8 +36,8 @@ public class SqliteHomeRequestRepository {
     public boolean insertIfAbsent(HomeServiceRequest r) {
         String sql = "INSERT OR IGNORE INTO home_service_requests(id,listing_id,category,issue,customer_username," +
                 "customer_name,customer_phone,address,preferred_time,estimated_pkr_min,estimated_pkr_max," +
-                "status,provider_username,created_at,accepted_at,completed_at,organization_id,district_id) " +
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'demo-org','demo-district')";
+                "status,provider_username,created_at,accepted_at,completed_at,customer_email,organization_id,district_id) " +
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'demo-org','demo-district')";
         try (Connection c = db.connect(); PreparedStatement ps = c.prepareStatement(sql)) {
             bind(ps, r);
             return ps.executeUpdate() == 1;
@@ -87,6 +87,12 @@ public class SqliteHomeRequestRepository {
                 List.of(username));
     }
 
+    /** Private guest lookup: a customer's own bookings, matched by the email they booked with. */
+    public List<HomeServiceRequest> findByCustomerEmail(String email) {
+        return query("SELECT * FROM home_service_requests WHERE customer_email<>'' AND LOWER(customer_email)=LOWER(?) " +
+                "ORDER BY created_at DESC", List.of(email));
+    }
+
     public List<HomeServiceRequest> findByProvider(String username) {
         return query("SELECT * FROM home_service_requests WHERE provider_username=? ORDER BY created_at DESC",
                 List.of(username));
@@ -126,6 +132,7 @@ public class SqliteHomeRequestRepository {
         ps.setString(14, r.createdAt().toString());
         ps.setString(15, r.acceptedAt() == null ? null : r.acceptedAt().toString());
         ps.setString(16, r.completedAt() == null ? null : r.completedAt().toString());
+        ps.setString(17, r.customerEmail() == null ? "" : r.customerEmail());
     }
 
     private HomeServiceRequest map(ResultSet rs) throws SQLException {
@@ -139,6 +146,7 @@ public class SqliteHomeRequestRepository {
                 rs.getString("customer_username"),
                 rs.getString("customer_name"),
                 rs.getString("customer_phone"),
+                rs.getString("customer_email") == null ? "" : rs.getString("customer_email"),
                 rs.getString("address"),
                 rs.getString("preferred_time"),
                 rs.getInt("estimated_pkr_min"),

@@ -13,6 +13,7 @@ public record HomeServiceRequest(
         String customerUsername,
         String customerName,
         String customerPhone,
+        String customerEmail,
         String address,
         String preferredTime,
         int estimatedPkrMin,
