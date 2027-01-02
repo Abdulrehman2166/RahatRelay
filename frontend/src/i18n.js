@@ -649,7 +649,7 @@ export const APP_I18N = {
       readinessRows: ["Units Available / Total", "Edible Boxes Remaining", "Expiring Soon (≤ 2h)", "Expired Batches Locked"],
       boxes: "boxes",
       batches: "batch(es)",
-      integrity: "SHA-256 Audit Ledger & SLA Status",
+      integrity: "Activity Record & Response Time",
       auditChain: "Audit Chain",
       verifiedIntact: "VERIFIED INTACT",
       attentionNeeded: "ATTENTION NEEDED",
@@ -788,7 +788,7 @@ export const APP_I18N = {
       },
       governance: {
         title: "Governance & Audit Desk",
-        subtitle: "Verify the SHA-256 ledger, review pending listings and audit the full activity record.",
+        subtitle: "Check records, review pending listings and see the full activity history.",
         hubLabel: "Audit Desk",
         roleBadge: "Governance",
         actions: {
@@ -1287,7 +1287,7 @@ export const APP_I18N = {
       readinessRows: ["دستیاب / کل یونٹس", "باقی خوراک کے ڈبے", "جلد ختم ہونے والے (≤ 2 گھنٹے)", "بند شدہ میعاد ختم ڈبے"],
       boxes: "ڈبے",
       batches: "بیچ",
-      integrity: "SHA-256 آڈٹ ریکارڈ اور SLA حالت",
+      integrity: "سرگرمی ریکارڈ اور جواب کا وقت",
       auditChain: "آڈٹ زنجیر",
       verifiedIntact: "مکمل تصدیق شدہ",
       attentionNeeded: "توجہ درکار",
@@ -1426,7 +1426,7 @@ export const APP_I18N = {
       },
       governance: {
         title: "گورننس اور آڈٹ ڈیسک",
-        subtitle: "SHA-256 ریکارڈ کی تصدیق کریں، زیر التوا لسٹنگز دیکھیں اور مکمل ریکارڈ کا جائزہ لیں۔",
+        subtitle: "ریکارڈ چیک کریں، زیر التوا لسٹنگز دیکھیں اور پوری سرگرمی کی تاریخ دیکھیں۔",
         hubLabel: "آڈٹ ڈیسک",
         roleBadge: "گورننس",
         actions: {
